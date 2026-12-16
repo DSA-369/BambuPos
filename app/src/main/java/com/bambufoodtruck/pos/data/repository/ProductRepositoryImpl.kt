@@ -8,36 +8,45 @@ import com.bambufoodtruck.pos.domain.repository.ProductRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-/**
- * Implementación concreta del repositorio usando Room DB como fuente local.
- */
 class ProductRepositoryImpl(
     private val productDao: ProductDao
 ) : ProductRepository {
 
     override fun getAllProducts(): Flow<List<Product>> {
-        return productDao.getAllProducts().map { entities ->
-            entities.map { it.toDomain() }
+        return productDao.getAllProductsWithVariants().map { list ->
+            list.map { it.toDomain() }
         }
     }
 
-    override suspend fun getProductById(id: String): Product? {
-        return productDao.getProductById(id)?.toDomain()
-    }
-
-    override suspend fun getProductByBarcode(barcode: String): Product? {
-        return productDao.getProductByBarcode(barcode)?.toDomain()
-    }
-
     override suspend fun insertProduct(product: Product) {
-        productDao.insertProduct(product.toEntity())
+        productDao.saveProductWithVariants(
+            product = product.toEntity(),
+            variants = product.variants.map { it.toEntity(product.id) }
+        )
     }
 
     override suspend fun updateProduct(product: Product) {
-        productDao.updateProduct(product.toEntity())
+        productDao.saveProductWithVariants(
+            product = product.toEntity(),
+            variants = product.variants.map { it.toEntity(product.id) }
+        )
     }
 
     override suspend fun deleteProduct(product: Product) {
         productDao.deleteProduct(product.toEntity())
+    }
+
+    override suspend fun reduceStock(productId: String, amount: Double) {
+        productDao.reduceStock(productId, amount)
+    }
+
+    override suspend fun reduceVariantStock(variantId: String, amount: Double) {
+        productDao.reduceVariantStock(variantId, amount)
+    }
+
+    override suspend fun upsertProductsBatch(products: List<Product>) {
+        if (products.isNotEmpty()) {
+            productDao.insertProductsBatch(products.map { it.toEntity() })
+        }
     }
 }

@@ -482,13 +482,13 @@ data class TechnicalProfileSnapshot(
                     v.nextServiceDate.takeIf { it.isNotBlank() },
                     v.nextServiceKm.takeIf { it.isNotBlank() }?.let { "$it km" }
                 ).joinToString(" / ")
-                if (nextMaint.isNotBlank()) "📅 *Próximo mantenimiento:* $nextMaint" else ""
+                if (nextMaint.isNotBlank()) "*Proximo mantenimiento:* $nextMaint" else ""
             }
             TechnicalProfileType.PET -> {
                 val p = pet ?: return ""
                 if (p.nextSanitaryAlertDate.isNotBlank()) {
-                    val label = if (includeVetClinic) "Próxima vacuna / control" else "Próximo control / cita"
-                    "📅 *$label:* ${p.nextSanitaryAlertDate}"
+                    val label = if (includeVetClinic) "Proxima vacuna / control" else "Proximo control / cita"
+                    "*$label:* ${p.nextSanitaryAlertDate}"
                 } else {
                     ""
                 }
@@ -541,7 +541,7 @@ data class TechnicalProfileSnapshot(
         when (type) {
             TechnicalProfileType.VEHICLE -> {
                 val v = vehicle ?: return ""
-                sb.appendLine("🚗 *Ficha del Vehículo*")
+                sb.appendLine("*Ficha del Vehiculo*")
                 sb.appendLine("• Placa: *${v.normalizedKey.ifBlank { "S/P" }}*")
                 val desc = listOf(v.brand, v.model, v.year, v.color)
                     .filter { it.isNotBlank() }
@@ -559,7 +559,7 @@ data class TechnicalProfileSnapshot(
             }
             TechnicalProfileType.PET -> {
                 val p = pet ?: return ""
-                sb.appendLine("🐾 *Ficha de la Mascota*")
+                sb.appendLine("*Ficha de la Mascota*")
                 sb.appendLine("• Nombre: *${p.petName.ifBlank { "N/A" }}*")
                 val bio = listOf(p.species, p.breed, p.sex, p.color)
                     .filter { it.isNotBlank() }
@@ -578,7 +578,7 @@ data class TechnicalProfileSnapshot(
                 if (metrics.isNotBlank()) sb.appendLine("• Medidas: $metrics")
                 if (p.haircutStyle.isNotBlank()) sb.appendLine("• Corte/Estilo: ${p.haircutStyle}")
                 if (p.shampooType.isNotBlank()) sb.appendLine("• Champú: ${p.shampooType}")
-                if (p.aestheticHealthAlerts.isNotBlank()) sb.appendLine("⚠️ Alertas estéticas: ${p.aestheticHealthAlerts}")
+                if (p.aestheticHealthAlerts.isNotBlank()) sb.appendLine("Alertas esteticas: ${p.aestheticHealthAlerts}")
 
                 if (includeVetClinic) {
                     val vetLines = buildList {
@@ -589,7 +589,7 @@ data class TechnicalProfileSnapshot(
                         if (p.soapTreatmentPlan.isNotBlank()) add("• Indicaciones: ${p.soapTreatmentPlan}")
                     }
                     if (vetLines.isNotEmpty()) {
-                        sb.appendLine("🩺 *Resumen Clínico*")
+                        sb.appendLine("*Resumen Clinico*")
                         vetLines.forEach { sb.appendLine(it) }
                     }
                 }

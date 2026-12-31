@@ -454,6 +454,22 @@ fun TechnicalProfileDialog(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = petDraft.age,
+                                onValueChange = { petDraft = petDraft.copy(age = it) },
+                                label = { Text("Edad (ej. 3 años)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = petDraft.birthDate,
+                                onValueChange = { petDraft = petDraft.copy(birthDate = it) },
+                                label = { Text("Nac. (dd/mm/aaaa)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         Text("Sexo:", style = MaterialTheme.typography.labelSmall)
                         ProfileChoiceRow(
                             options = listOf("Macho", "Hembra"),

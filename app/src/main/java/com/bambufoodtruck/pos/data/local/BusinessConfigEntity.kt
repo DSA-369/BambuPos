@@ -13,5 +13,6 @@ data class BusinessConfigEntity(
     val address: String = "Caracas, Venezuela",
     val receiptHeader: String = "¡Gracias por preferirnos!",
     val receiptFooter: String = "¡Vuelve pronto!",
-    val logoUri: String? = null
+    val logoUri: String? = null,
+    val blindShiftCloseEnabled: Boolean = false
 )

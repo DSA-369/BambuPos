@@ -34,6 +34,9 @@ class MainActivity : ComponentActivity() {
                     app.productRepository,
                     app.orderRepository,
                     app.database.businessConfigDao(),
+                    app.database.technicalProfileDao(),
+                    app.database.cashMovementDao(),
+                    app.database.userDao(),
                     sharedPrefs
                 ) as T
             }

@@ -63,7 +63,13 @@ data class TicketPrintPayload(
     val deliverySettlementMode: String = "NONE",
     val deliveryProviderName: String = "",
     val deliveryFeeUSD: Double = 0.0,
-    val deliveryAddress: String = ""
+    val deliveryAddress: String = "",
+    val technicalProfileLines: List<String> = emptyList(),
+    val footerReminderLines: List<String> = emptyList(),
+    val changeLines: List<Pair<String, String>> = emptyList(),
+    val tipUSD: Double = 0.0,
+    val shiftLabel: String = "",
+    val cashierName: String = ""
 )
 
 object ThermalPrinterHelper {
@@ -157,6 +163,12 @@ object ThermalPrinterHelper {
         if (payload.customerName.isNotBlank()) {
             wrapText("Cliente: ${payload.customerName}", cols).forEach { addLine(it) }
         }
+        if (payload.shiftLabel.isNotBlank() || payload.cashierName.isNotBlank()) {
+            val shiftPart = payload.shiftLabel.takeIf { it.isNotBlank() }?.let { "Turno $it" }
+            val cashierPart = payload.cashierName.takeIf { it.isNotBlank() }?.let { "Cajero: $it" }
+            val metaLine = listOfNotNull(shiftPart, cashierPart).joinToString(" | ")
+            wrapText(metaLine, cols).forEach { addLine(it) }
+        }
         if (payload.deliveryType != "NONE" && payload.deliveryType.isNotBlank()) {
             addLine("Modalidad: DELIVERY")
             if (payload.deliveryProviderName.isNotBlank()) {
@@ -165,6 +177,12 @@ object ThermalPrinterHelper {
             }
             if (payload.deliveryAddress.isNotBlank()) {
                 wrapText("Dir: ${payload.deliveryAddress}", cols).forEach { addLine(it) }
+            }
+        }
+        if (payload.technicalProfileLines.isNotEmpty()) {
+            addLine(divider(cols))
+            payload.technicalProfileLines.forEach { profileLine ->
+                wrapText(profileLine, cols).forEach { addLine(it) }
             }
         }
         addLine(divider(cols))
@@ -214,13 +232,28 @@ object ThermalPrinterHelper {
                 addLine(formatTwoColumns("- $label:", amountStr, cols))
             }
         }
+        if (payload.changeLines.isNotEmpty()) {
+            addLine("Vuelto entregado:")
+            payload.changeLines.forEach { (label, amountStr) ->
+                addLine(formatTwoColumns("- $label:", amountStr, cols))
+            }
+        }
 
         val statusText = if (payload.isCancelled) "ANULADA" else "PAGADO"
         addLine(formatTwoColumns("Estado:", statusText, cols))
 
         addLine(divider(cols))
+        if (payload.tipUSD > 0.009) {
+            addCentered("Gracias por tu propina de: $${String.format(Locale.US, "%.2f", payload.tipUSD)}")
+        }
         addCentered("Gracias por su compra!")
         addCentered("Bambu POS")
+        if (payload.footerReminderLines.isNotEmpty()) {
+            addLine(divider(cols))
+            payload.footerReminderLines.forEach { reminderLine ->
+                addCentered(reminderLine)
+            }
+        }
 
         return sb.toString().trimEnd()
     }
@@ -643,6 +676,12 @@ object ThermalPrinterHelper {
         if (payload.customerName.isNotBlank()) {
             wrapText("Cliente: ${payload.customerName}", cols).forEach { writeLine(it) }
         }
+        if (payload.shiftLabel.isNotBlank() || payload.cashierName.isNotBlank()) {
+            val shiftPart = payload.shiftLabel.takeIf { it.isNotBlank() }?.let { "Turno $it" }
+            val cashierPart = payload.cashierName.takeIf { it.isNotBlank() }?.let { "Cajero: $it" }
+            val metaLine = listOfNotNull(shiftPart, cashierPart).joinToString(" | ")
+            wrapText(metaLine, cols).forEach { writeLine(it) }
+        }
         if (payload.deliveryType != "NONE" && payload.deliveryType.isNotBlank()) {
             writeLine("Modalidad: DELIVERY")
             if (payload.deliveryProviderName.isNotBlank()) {
@@ -651,6 +690,12 @@ object ThermalPrinterHelper {
             }
             if (payload.deliveryAddress.isNotBlank()) {
                 wrapText("Dir: ${payload.deliveryAddress}", cols).forEach { writeLine(it) }
+            }
+        }
+        if (payload.technicalProfileLines.isNotEmpty()) {
+            writeLine(divider(cols))
+            payload.technicalProfileLines.forEach { profileLine ->
+                wrapText(profileLine, cols).forEach { writeLine(it) }
             }
         }
 
@@ -708,6 +753,12 @@ object ThermalPrinterHelper {
                 writeLine(formatTwoColumns("- $label:", amountStr, cols))
             }
         }
+        if (payload.changeLines.isNotEmpty()) {
+            writeLine("Vuelto entregado:")
+            payload.changeLines.forEach { (label, amountStr) ->
+                writeLine(formatTwoColumns("- $label:", amountStr, cols))
+            }
+        }
 
         val statusText = if (payload.isCancelled) "ANULADA" else "PAGADO"
         writeRaw(CMD_BOLD_ON)
@@ -716,8 +767,18 @@ object ThermalPrinterHelper {
 
         writeLine(divider(cols))
         writeRaw(CMD_ALIGN_CENTER)
+        if (payload.tipUSD > 0.009) {
+            wrapText("Gracias por tu propina de: $${String.format(Locale.US, "%.2f", payload.tipUSD)}", cols)
+                .forEach { writeLine(it) }
+        }
         writeLine("Gracias por su compra!")
         writeLine("Bambu POS")
+        if (payload.footerReminderLines.isNotEmpty()) {
+            writeLine(divider(cols))
+            payload.footerReminderLines.forEach { reminderLine ->
+                wrapText(reminderLine, cols).forEach { writeLine(it) }
+            }
+        }
         writeLine("")
 
         writeRaw(CMD_FEED_AND_CUT)

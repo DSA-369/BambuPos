@@ -40,11 +40,16 @@ data class Product(
     val supplierName: String = "",
     val paymentStatus: String = "CONTADO",
     val creditDays: Int = 0,
+    val isService: Boolean = false,
+    val commissionPercent: Double = 0.0,
+    val commissionFixedUSD: Double = 0.0,
     val variants: List<ProductVariant> = emptyList()
 ) {
-    /** Capital invertido en existencia actual (Costo unitario x Cantidad) */
+    /** Capital invertido en existencia actual (0.0 si es servicio/mano de obra) */
     val totalInventoryCostUSD: Double
-        get() = if (variants.isNotEmpty()) {
+        get() = if (isService) {
+            0.0
+        } else if (variants.isNotEmpty()) {
             variants.sumOf { v ->
                 val effectiveCost = if (v.unitCostUSD > 0.0) v.unitCostUSD else unitCostUSD
                 v.stockQuantity * effectiveCost
@@ -53,9 +58,11 @@ data class Product(
             stockQuantity * unitCostUSD
         }
 
-    /** Ingreso esperado por venta de la existencia actual (Precio venta x Cantidad) */
+    /** Ingreso esperado por venta de la existencia actual (0.0 si es servicio/mano de obra) */
     val totalInventoryRetailUSD: Double
-        get() = if (variants.isNotEmpty()) {
+        get() = if (isService) {
+            0.0
+        } else if (variants.isNotEmpty()) {
             variants.sumOf { v ->
                 val effectivePrice = if (v.priceUSD > 0.0) v.priceUSD else priceUSD
                 v.stockQuantity * effectivePrice
@@ -63,4 +70,14 @@ data class Product(
         } else {
             stockQuantity * priceUSD
         }
+
+    /** Comisión unitaria en USD calculada por porcentaje y/o tarifa fija */
+    fun calculateUnitCommissionUSD(effectiveUnitPriceUSD: Double = priceUSD): Double {
+        val percentPart = if (commissionPercent > 0.0) {
+            effectiveUnitPriceUSD * (commissionPercent / 100.0)
+        } else {
+            0.0
+        }
+        return percentPart + commissionFixedUSD
+    }
 }

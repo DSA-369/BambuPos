@@ -15,6 +15,12 @@ interface ProductDao {
     @Query("SELECT * FROM products ORDER BY category ASC, name ASC")
     fun getAllProductsWithVariants(): Flow<List<ProductWithVariants>>
 
+    @Query("SELECT * FROM products")
+    suspend fun getAllProductEntities(): List<ProductEntity>
+
+    @Query("SELECT * FROM product_variants")
+    suspend fun getAllVariantEntities(): List<ProductVariantEntity>
+
     @Query("SELECT * FROM products WHERE id = :id")
     suspend fun getProductById(id: String): ProductEntity?
 
@@ -39,6 +45,12 @@ interface ProductDao {
     @Query("DELETE FROM product_variants WHERE productId = :productId")
     suspend fun deleteVariantsByProductId(productId: String)
 
+    @Query("DELETE FROM product_variants")
+    suspend fun deleteAllVariants()
+
+    @Query("DELETE FROM products")
+    suspend fun deleteAllProducts()
+
     @Transaction
     suspend fun saveProductWithVariants(
         product: ProductEntity,
@@ -46,6 +58,21 @@ interface ProductDao {
     ) {
         insertProduct(product)
         deleteVariantsByProductId(product.id)
+        if (variants.isNotEmpty()) {
+            insertVariants(variants)
+        }
+    }
+
+    @Transaction
+    suspend fun replaceAllCatalog(
+        products: List<ProductEntity>,
+        variants: List<ProductVariantEntity>
+    ) {
+        deleteAllVariants()
+        deleteAllProducts()
+        if (products.isNotEmpty()) {
+            insertProductsBatch(products)
+        }
         if (variants.isNotEmpty()) {
             insertVariants(variants)
         }

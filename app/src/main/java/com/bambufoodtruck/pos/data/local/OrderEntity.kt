@@ -9,7 +9,13 @@ import androidx.room.Relation
 import com.bambufoodtruck.pos.domain.Order
 import com.bambufoodtruck.pos.domain.OrderItem
 
-@Entity(tableName = "orders")
+@Entity(
+    tableName = "orders",
+    indices = [
+        Index(value = ["profileKey"]),
+        Index(value = ["shiftId"])
+    ]
+)
 data class OrderEntity(
     @PrimaryKey val id: String,
     val totalUSD: Double,
@@ -27,7 +33,13 @@ data class OrderEntity(
     val deliverySettlementMode: String = "NONE",
     val deliveryProviderName: String = "",
     val deliveryFeeUSD: Double = 0.0,
-    val deliveryAddress: String = ""
+    val deliveryAddress: String = "",
+    val profileType: String = "NONE",
+    val profileKey: String = "",
+    val profileSnapshotJson: String = "",
+    val shiftId: String = "",
+    val createdByUserId: String = "",
+    val createdByUserName: String = ""
 )
 
 @Entity(
@@ -49,7 +61,10 @@ data class OrderItemEntity(
     val variantId: String?,
     val productName: String,
     val priceUSD: Double,
-    val quantity: Double
+    val quantity: Double,
+    val isService: Boolean = false,
+    val staffName: String = "",
+    val commissionUSD: Double = 0.0
 )
 
 data class OrderWithItems(
@@ -67,7 +82,10 @@ fun OrderItemEntity.toDomain(): OrderItem = OrderItem(
     productName = productName,
     priceUSD = priceUSD,
     quantity = quantity,
-    variantId = variantId
+    variantId = variantId,
+    isService = isService,
+    staffName = staffName,
+    commissionUSD = commissionUSD
 )
 
 fun OrderItem.toEntity(parentOrderId: String): OrderItemEntity = OrderItemEntity(
@@ -77,7 +95,10 @@ fun OrderItem.toEntity(parentOrderId: String): OrderItemEntity = OrderItemEntity
     variantId = variantId,
     productName = productName,
     priceUSD = priceUSD,
-    quantity = quantity
+    quantity = quantity,
+    isService = isService,
+    staffName = staffName,
+    commissionUSD = commissionUSD
 )
 
 fun OrderEntity.toDomain(items: List<OrderItem> = emptyList()): Order {
@@ -98,6 +119,12 @@ fun OrderEntity.toDomain(items: List<OrderItem> = emptyList()): Order {
         deliveryProviderName = deliveryProviderName,
         deliveryFeeUSD = deliveryFeeUSD,
         deliveryAddress = deliveryAddress,
+        profileType = profileType,
+        profileKey = profileKey,
+        profileSnapshotJson = profileSnapshotJson,
+        shiftId = shiftId,
+        createdByUserId = createdByUserId,
+        createdByUserName = createdByUserName,
         items = items
     )
 }
@@ -123,6 +150,12 @@ fun Order.toEntity(): OrderEntity {
         deliverySettlementMode = deliverySettlementMode,
         deliveryProviderName = deliveryProviderName,
         deliveryFeeUSD = deliveryFeeUSD,
-        deliveryAddress = deliveryAddress
+        deliveryAddress = deliveryAddress,
+        profileType = profileType,
+        profileKey = profileKey,
+        profileSnapshotJson = profileSnapshotJson,
+        shiftId = shiftId,
+        createdByUserId = createdByUserId,
+        createdByUserName = createdByUserName
     )
 }

@@ -125,7 +125,12 @@ enum class PosModule(
     PET_PROFILE(
         code = "PET_PROFILE",
         label = "Ficha Técnica de Mascota",
-        description = "Registro de nombre, especie/raza, peso, corte habitual y notas médicas"
+        description = "Perfil físico, preferencias de grooming, comportamiento y alertas estéticas"
+    ),
+    VET_CLINIC(
+        code = "VET_CLINIC",
+        label = "Clínica Veterinaria (Opcional)",
+        description = "Activa reseña médica, vacunas, desparasitación y consulta SOAP dentro de la ficha"
     ),
     WHATSAPP_ALERTS(
         code = "WHATSAPP_ALERTS",

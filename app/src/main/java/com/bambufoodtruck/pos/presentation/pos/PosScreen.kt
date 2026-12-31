@@ -7,13 +7,11 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.widget.Toast
-import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
-import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -59,24 +58,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import com.bambufoodtruck.pos.R
 import com.bambufoodtruck.pos.domain.Product
+import com.bambufoodtruck.pos.domain.TipRecipientOption
+import java.io.File
 import java.net.URLEncoder
 import java.util.Locale
 
@@ -161,6 +163,26 @@ fun PosScreen(
                     Text("⚙️", style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(modifier = Modifier.width(4.dp))
+                if (state.heldOrdersCount > 0) {
+                    Button(
+                        onClick = { viewModel.openHeldOrdersDialog() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary
+                        )
+                    ) {
+                        Text(
+                            "📋 Espera (${state.heldOrdersCount})",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                } else {
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { viewModel.openHeldOrdersDialog() }
+                    ) {
+                        Text("📋 Espera (0)", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                Spacer(modifier = Modifier.width(6.dp))
                 Button(onClick = { viewModel.openReportDialog() }) {
                     Text("Arqueo de Caja")
                 }
@@ -174,10 +196,13 @@ fun PosScreen(
                 lic.clockTampered -> "⚠️ Fecha del dispositivo alterada. Restaura el reloj real del sistema."
                 lic.status == com.bambufoodtruck.pos.domain.LicenseStatus.SOFT_LOCKED ->
                     "🔒 Licencia vencida (${lic.formattedExpiration}). Solo consulta activa: ingresa tu clave en ⚙️ Ajustes."
+
                 lic.status == com.bambufoodtruck.pos.domain.LicenseStatus.GRACE_PERIOD ->
                     "⏳ Período de gracia activo (${lic.graceDaysLeft} día(s) restante(s)). Renueva en ⚙️ Ajustes."
+
                 lic.status == com.bambufoodtruck.pos.domain.LicenseStatus.EXPIRING_SOON ->
                     "🔔 Tu ${lic.plan.displayName} vence en ${lic.daysRemaining} día(s) (${lic.formattedExpiration})."
+
                 else -> null
             }
 
@@ -291,6 +316,15 @@ fun PosScreen(
             onAutoFillVesCash = { viewModel.autoFillRemainingVesCash() },
             onAutoFillVesCard = { viewModel.autoFillRemainingVesCard() },
             onAutoFillVesPagoMovil = { viewModel.autoFillRemainingVesPagoMovil() },
+            onToggleChangeWaived = { viewModel.toggleChangeWaived(it) },
+            onChangeResolutionModeSelected = { viewModel.setChangeResolutionMode(it) },
+            onTipRecipientSelected = { viewModel.selectTipRecipient(it) },
+            onChangeUsdCashChanged = { viewModel.updateChangeUsdCash(it) },
+            onChangeVesCashChanged = { viewModel.updateChangeVesCash(it) },
+            onChangeVesPagoMovilChanged = { viewModel.updateChangeVesPagoMovil(it) },
+            onAutoFillChangeUsdCash = { viewModel.autoFillRemainingChangeUsdCash() },
+            onAutoFillChangeVesCash = { viewModel.autoFillRemainingChangeVesCash() },
+            onAutoFillChangeVesPagoMovil = { viewModel.autoFillRemainingChangeVesPagoMovil() },
             onTogglePrint = { viewModel.togglePrintReceipt(it) },
             onToggleWhatsApp = { viewModel.toggleSendWhatsApp(it) },
             onPhoneChanged = { viewModel.updateCustomerPhone(it) },
@@ -303,6 +337,7 @@ fun PosScreen(
             onNewFixedRiderInputChanged = { viewModel.onNewFixedRiderInputChanged(it) },
             onAddFixedRider = { viewModel.addFixedDeliveryRider() },
             onRemoveFixedRider = { viewModel.removeFixedDeliveryRider(it) },
+            onOpenTechnicalProfile = { viewModel.openTechnicalProfileDialog() },
             onConfirmPayment = {
                 viewModel.completeTransaction(
                     onWhatsAppMessageReady = { phone, message ->
@@ -323,8 +358,8 @@ fun PosScreen(
                             ).show()
                         }
                     },
-                    onPrintReceiptReady = { order ->
-                        viewModel.printOrderTicket(context, order)
+                    onPrintReceiptReady = { order, changeWaived ->
+                        viewModel.printOrderTicket(context, order, changeWaived)
                     }
                 )
             }
@@ -337,6 +372,9 @@ fun PosScreen(
             onDismiss = { viewModel.closeReportDialog() },
             onSearchQueryChanged = { viewModel.onOrderSearchQueryChanged(it) },
             onSelectOrder = { viewModel.selectOrderForDetail(it) },
+            onSelectPeriodPreset = { viewModel.selectReportPeriodPreset(it) },
+            onSelectSingleDate = { viewModel.setReportSingleDate(it) },
+            onSelectCustomRange = { start, end -> viewModel.setReportCustomRange(start, end) },
             onShareWeeklyDeliveryReport = {
                 val reportMsg = viewModel.buildWeeklyDeliveryWhatsAppReport(state)
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -344,8 +382,42 @@ fun PosScreen(
                     putExtra(Intent.EXTRA_SUBJECT, "Liquidacion Semanal Delivery")
                     putExtra(Intent.EXTRA_TEXT, reportMsg)
                 }
-                context.startActivity(Intent.createChooser(shareIntent, "Compartir Liquidación Delivery"))
+                context.startActivity(
+                    Intent.createChooser(
+                        shareIntent,
+                        "Compartir Liquidación Delivery"
+                    )
+                )
+            },
+            onShareDailyCommissionsReport = {
+                val reportMsg = viewModel.buildDailyCommissionsWhatsAppReport(state)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Liquidacion Comisiones Servicios")
+                    putExtra(Intent.EXTRA_TEXT, reportMsg)
+                }
+                context.startActivity(
+                    Intent.createChooser(
+                        shareIntent,
+                        "Compartir Liquidación Comisiones"
+                    )
+                )
+            },
+            onShareTipsReport = { periodLabel ->
+                val reportMsg = viewModel.buildTipsWhatsAppReport(state, periodLabel)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Reporte de Propinas")
+                    putExtra(Intent.EXTRA_TEXT, reportMsg)
+                }
+                context.startActivity(
+                    Intent.createChooser(
+                        shareIntent,
+                        "Compartir Reporte de Propinas"
+                    )
+                )
             }
+
         )
     }
 
@@ -354,7 +426,7 @@ fun PosScreen(
             state = state,
             onDismiss = { viewModel.closePasswordDialog() },
             onPasswordChanged = { viewModel.onPasswordInputChanged(it) },
-            onConfirm = { viewModel.verifyPasswordAndOpenSettings() }
+            onConfirm = { viewModel.verifyPasswordAndProceed() }
         )
     }
 
@@ -373,6 +445,8 @@ fun PosScreen(
             onBrandPaletteChanged = { viewModel.updateEditBrandPalette(it) },
             onVerticalEditionChanged = { viewModel.updateEditVerticalEdition(it) },
             onToggleContractModule = { viewModel.toggleEditContractModule(it) },
+            onToggleRequireReportPassword = { viewModel.toggleEditRequireReportPassword() },
+            onTipDistributionModeChanged = { viewModel.updateEditTipDistributionMode(it) },
             onLicenseInputKeyChanged = { viewModel.onLicenseInputKeyChanged(it) },
             onActivateLicenseKey = { viewModel.activateLicenseKey() },
             onMasterDevPinChanged = { viewModel.onMasterDeveloperKeyChanged(it) },
@@ -387,20 +461,9 @@ fun PosScreen(
             onOpenInventory = { viewModel.openInventoryDialog() },
             onOpenHistory = { viewModel.openHistoryDialog() },
             onRestoreBackupBundle = { bundle ->
-                bundle.businessConfig?.let { cfg ->
-                    viewModel.restoreBusinessConfigFromBackup(cfg)
-                }
-                if (bundle.csvContent.isNotBlank()) {
-                    viewModel.importProductsFromCsv(
-                        csvContent = bundle.csvContent,
-                        imageUriMap = bundle.imageUriMap
-                    ) { msg ->
-                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                    }
-                } else {
-                    Toast.makeText(context, "✅ Configuración del comercio restaurada", Toast.LENGTH_LONG).show()
-                }
+                applyRestoredBackupBundle(context, viewModel, bundle)
             },
+            onProductionResetCompleted = { viewModel.onProductionResetCompleted() },
             onSave = { viewModel.saveBusinessSettings() }
         )
     }
@@ -443,17 +506,10 @@ fun PosScreen(
             if (uri != null) {
                 kotlin.concurrent.thread {
                     try {
-                        val bundle = com.bambufoodtruck.pos.core.BackupHelper.readBackupFromUri(context, uri)
+                        val bundle =
+                            com.bambufoodtruck.pos.core.BackupHelper.readBackupFromUri(context, uri)
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            bundle.businessConfig?.let { cfg ->
-                                viewModel.restoreBusinessConfigFromBackup(cfg)
-                            }
-                            viewModel.importProductsFromCsv(
-                                csvContent = bundle.csvContent,
-                                imageUriMap = bundle.imageUriMap
-                            ) { msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            }
+                            applyRestoredBackupBundle(context, viewModel, bundle)
                         }
                     } catch (e: Exception) {
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -531,13 +587,21 @@ fun PosScreen(
             onPaymentStatusChanged = { viewModel.onProductFormPaymentStatusChanged(it) },
             onSupplierChanged = { viewModel.onProductFormSupplierChanged(it) },
             onCreditDaysChanged = { viewModel.onProductFormCreditDaysChanged(it) },
+            onIsServiceChanged = { viewModel.onProductFormIsServiceChanged(it) },
+            onCommissionPercentChanged = { viewModel.onProductFormCommissionPercentChanged(it) },
+            onCommissionFixedChanged = { viewModel.onProductFormCommissionFixedChanged(it) },
             onAddVariant = { viewModel.onAddVariantFormRow() },
             onRemoveVariant = { viewModel.onRemoveVariantFormRow(it) },
             onVariantNameChanged = { id, name -> viewModel.onVariantNameChanged(id, name) },
             onVariantSkuChanged = { id, sku -> viewModel.onVariantSkuChanged(id, sku) },
             onVariantUnitCostChanged = { id, cost -> viewModel.onVariantUnitCostChanged(id, cost) },
             onVariantPriceChanged = { id, price -> viewModel.onVariantPriceChanged(id, price) },
-            onVariantTrackStockChanged = { id, track -> viewModel.onVariantTrackStockChanged(id, track) },
+            onVariantTrackStockChanged = { id, track ->
+                viewModel.onVariantTrackStockChanged(
+                    id,
+                    track
+                )
+            },
             onVariantStockChanged = { id, stock -> viewModel.onVariantStockChanged(id, stock) },
             onSave = { viewModel.saveProduct() }
         )
@@ -580,6 +644,7 @@ fun PosScreen(
     if (state.selectedOrderForDetail != null) {
         OrderDetailDialog(
             order = state.selectedOrderForDetail!!,
+            includeVetClinic = state.isModuleEnabled(com.bambufoodtruck.pos.domain.PosModule.VET_CLINIC),
             onDismiss = { viewModel.selectOrderForDetail(null) },
             onReprintTicket = { selectedOrder ->
                 viewModel.printOrderTicket(context, selectedOrder)
@@ -594,6 +659,94 @@ fun PosScreen(
             paperWidthMm = if (state.isSettingsDialogVisible) state.editPrinterPaperWidthMm else state.printerPaperWidthMm,
             onDismiss = { viewModel.dismissSimulatedTicket() }
         )
+    }
+
+// Modal Pausar / Guardar Cuenta en Espera
+    if (state.isHoldOrderFormVisible) {
+        HoldOrderDialog(
+            state = state,
+            onDismiss = { viewModel.closeHoldOrderForm() },
+            onLabelChanged = { viewModel.onHoldFormLabelChanged(it) },
+            onCustomerNameChanged = { viewModel.onHoldFormCustomerNameChanged(it) },
+            onCustomerPhoneChanged = { viewModel.onHoldFormCustomerPhoneChanged(it) },
+            onStatusChanged = { viewModel.onHoldFormStatusChanged(it) },
+            onNotesChanged = { viewModel.onHoldFormNotesChanged(it) },
+            onOpenTechnicalProfile = { viewModel.openTechnicalProfileDialog() },
+            onConfirm = { viewModel.confirmHoldCurrentOrder() }
+        )
+    }
+
+// Modal Ficha Técnica (Vehículo / Mascota / Clínica Vet opcional)
+    if (state.isTechnicalProfileDialogVisible) {
+        TechnicalProfileDialog(
+            state = state,
+            onDismiss = { viewModel.closeTechnicalProfileDialog() },
+            onSave = { snapshot, ownerName, ownerPhone, existingProfileId ->
+                viewModel.saveTechnicalProfile(snapshot, ownerName, ownerPhone, existingProfileId)
+            },
+            onClear = { viewModel.clearTechnicalProfile() }
+        )
+    }
+
+    // Modal Listado de Cuentas Abiertas / En Espera
+    if (state.isHeldOrdersDialogVisible) {
+        HeldOrdersDialog(
+            state = state,
+            onDismiss = { viewModel.closeHeldOrdersDialog() },
+            onStatusChanged = { orderId, status ->
+                viewModel.updateHeldOrderStatus(
+                    orderId,
+                    status
+                )
+            },
+            onResumeOrder = { orderId -> viewModel.resumeHeldOrder(orderId) },
+            onDeleteOrder = { orderId -> viewModel.deleteHeldOrder(orderId) }
+        )
+    }
+}
+
+private fun applyRestoredBackupBundle(
+    context: android.content.Context,
+    viewModel: PosViewModel,
+    bundle: com.bambufoodtruck.pos.core.RestoredBackupBundle
+) {
+    val summaryParts = mutableListOf<String>()
+    bundle.businessConfig?.let { cfg ->
+        viewModel.restoreBusinessConfigFromBackup(cfg)
+        summaryParts.add("configuración")
+    }
+    val heldCount = viewModel.restoreHeldOrdersFromBackup(bundle.heldOrders)
+    if (heldCount > 0) summaryParts.add("$heldCount cuenta(s) en espera")
+
+    val finishToast: (Int, String?) -> Unit = { profilesCount, csvMsg ->
+        if (profilesCount > 0) summaryParts.add("$profilesCount ficha(s)")
+        val finalMsg = when {
+            !csvMsg.isNullOrBlank() && summaryParts.isNotEmpty() ->
+                "$csvMsg | También: ${summaryParts.joinToString(", ")}"
+
+            !csvMsg.isNullOrBlank() -> csvMsg
+            summaryParts.isNotEmpty() ->
+                "✅ Restaurado: ${summaryParts.joinToString(", ")}"
+
+            else -> "⚠️ El respaldo no contenía datos para restaurar."
+        }
+        Toast.makeText(context, finalMsg, Toast.LENGTH_LONG).show()
+    }
+
+    val hasCsvDataRows = bundle.csvContent.lines().count { it.isNotBlank() } >= 2
+    if (hasCsvDataRows) {
+        viewModel.importProductsFromCsv(
+            csvContent = bundle.csvContent,
+            imageUriMap = bundle.imageUriMap
+        ) { csvMsg ->
+            viewModel.restoreTechnicalProfilesFromBackup(bundle.technicalProfiles) { pCount ->
+                finishToast(pCount, csvMsg)
+            }
+        }
+    } else {
+        viewModel.restoreTechnicalProfilesFromBackup(bundle.technicalProfiles) { pCount ->
+            finishToast(pCount, null)
+        }
     }
 }
 
@@ -691,10 +844,89 @@ fun OrderSection(
                     .fillMaxSize()
                     .padding(12.dp)
             ) {
-                Text(
-                    text = "Orden Actual 🛒",
-                    style = MaterialTheme.typography.titleLarge
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Orden Actual 🛒",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        if (state.activeHeldOrderId != null && state.holdFormLabel.isNotBlank()) {
+                            Text(
+                                text = "📌 Retomada: ${state.holdFormLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+
+                    if (state.cart.isNotEmpty()) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { viewModel.openHoldOrderForm() }
+                        ) {
+                            Text("⏸️ En Espera", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                if (state.hasAnyProfileModuleEnabled) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val profile = state.activeTechnicalProfile
+                    val profileIcon = when {
+                        profile.type == com.bambufoodtruck.pos.domain.TechnicalProfileType.VEHICLE -> "🚗"
+                        profile.type == com.bambufoodtruck.pos.domain.TechnicalProfileType.PET -> "🐾"
+                        state.canUseVehicleProfile && !state.canUsePetProfile -> "🚗"
+                        state.canUsePetProfile && !state.canUseVehicleProfile -> "🐾"
+                        else -> "📋"
+                    }
+                    Card(
+                        onClick = { viewModel.openTechnicalProfileDialog() },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (profile.isPresent) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (profile.isPresent) {
+                                    "$profileIcon ${profile.shortSummaryLine}"
+                                } else {
+                                    val label = when {
+                                        state.canUseVehicleProfile && !state.canUsePetProfile -> "Agregar Ficha Vehículo"
+                                        state.canUsePetProfile && !state.canUseVehicleProfile -> "Agregar Ficha Mascota"
+                                        else -> "Agregar Ficha Técnica"
+                                    }
+                                    "$profileIcon $label"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (profile.isPresent) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (profile.isPresent) "✏️" else "+",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -706,6 +938,103 @@ fun OrderSection(
                         modifier = Modifier.padding(vertical = 12.dp)
                     )
                 } else {
+                    val hasServicesInCart = state.cart.any { it.isServiceItem }
+                    if (hasServicesInCart) {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(
+                                    alpha = 0.45f
+                                )
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "👷 Equipo de Servicios (registra o asigna especialista):",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = state.newServiceStaffInput,
+                                        onValueChange = { viewModel.onNewServiceStaffInputChanged(it) },
+                                        label = {
+                                            Text(
+                                                "Nombre especialista...",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = { viewModel.addFixedServiceStaff() },
+                                        enabled = state.newServiceStaffInput.isNotBlank()
+                                    ) {
+                                        Text("+")
+                                    }
+                                }
+                                if (state.fixedServiceStaff.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        state.fixedServiceStaff.forEach { staff ->
+                                            Card(
+                                                colors = CardDefaults.cardColors(
+                                                    containerColor = MaterialTheme.colorScheme.surface
+                                                ),
+                                                shape = RoundedCornerShape(20.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.padding(
+                                                        horizontal = 8.dp,
+                                                        vertical = 4.dp
+                                                    )
+                                                ) {
+                                                    Text(
+                                                        text = "Todos → $staff",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        modifier = Modifier.clickable {
+                                                            viewModel.assignStaffToAllServicesInCart(
+                                                                staff
+                                                            )
+                                                        }
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "✕",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier
+                                                            .clickable {
+                                                                viewModel.removeFixedServiceStaff(
+                                                                    staff
+                                                                )
+                                                            }
+                                                            .padding(horizontal = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -713,9 +1042,27 @@ fun OrderSection(
                         items(state.cart) { item ->
                             CartItemRow(
                                 item = item,
+                                fixedStaff = state.fixedServiceStaff,
+                                onAssignStaff = { selectedStaff ->
+                                    viewModel.assignStaffToCartItem(
+                                        item.product.id,
+                                        item.variant?.id,
+                                        selectedStaff
+                                    )
+                                },
                                 onIncrease = { viewModel.addToCart(item.product, item.variant) },
-                                onDecrease = { viewModel.decreaseQuantity(item.product.id, item.variant?.id) },
-                                onRemove = { viewModel.removeFromCart(item.product.id, item.variant?.id) }
+                                onDecrease = {
+                                    viewModel.decreaseQuantity(
+                                        item.product.id,
+                                        item.variant?.id
+                                    )
+                                },
+                                onRemove = {
+                                    viewModel.removeFromCart(
+                                        item.product.id,
+                                        item.variant?.id
+                                    )
+                                }
                             )
                         }
                     }
@@ -789,64 +1136,467 @@ fun OrderSection(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SalesReportDialog(
     state: PosUiState,
     onDismiss: () -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     onSelectOrder: (com.bambufoodtruck.pos.domain.Order?) -> Unit,
-    onShareWeeklyDeliveryReport: () -> Unit = {}
+    onSelectPeriodPreset: (ReportPeriodPreset) -> Unit = {},
+    onSelectSingleDate: (Long) -> Unit = {},
+    onSelectCustomRange: (Long, Long) -> Unit = { _, _ -> },
+    onShareWeeklyDeliveryReport: () -> Unit = {},
+    onShareDailyCommissionsReport: () -> Unit = {},
+    onShareTipsReport: (String) -> Unit = {}
 ) {
     val cleanQuery = state.orderSearchQuery.trim().removePrefix("#")
-    val filteredOrders = remember(state.todayOrders, cleanQuery) {
+    val filteredOrders = remember(state.reportOrders, cleanQuery) {
         if (cleanQuery.isBlank()) {
-            state.todayOrders
+            state.reportOrders
         } else {
-            state.todayOrders.filter { order ->
+            state.reportOrders.filter { order ->
                 order.id.contains(cleanQuery, ignoreCase = true) ||
                         order.customerName.contains(cleanQuery, ignoreCase = true) ||
+                        order.profileKey.contains(cleanQuery, ignoreCase = true) ||
                         order.items.any { it.productName.contains(cleanQuery, ignoreCase = true) }
             }
         }
     }
 
+    var showSingleDatePicker by remember { mutableStateOf(false) }
+    var showRangeDatePicker by remember { mutableStateOf(false) }
+    var selectedPaymentDetail by remember { mutableStateOf<ReportPaymentMethod?>(null) }
+
+    val startLabel = formatReportDate(state.reportStartDateMillis)
+    val endLabel = formatReportDate(state.reportEndDateMillis)
+    val periodLabel = when (state.reportPeriodPreset) {
+        ReportPeriodPreset.TODAY -> "Hoy ($startLabel)"
+        ReportPeriodPreset.YESTERDAY -> "Ayer ($startLabel)"
+        ReportPeriodPreset.LAST_7_DAYS -> "$startLabel - $endLabel"
+        ReportPeriodPreset.SINGLE_DAY -> startLabel
+        ReportPeriodPreset.CUSTOM_RANGE -> if (startLabel == endLabel) startLabel else "$startLabel - $endLabel"
+    }
+
+    val ordersCount = state.validReportOrders.size
+    val ordersCountLabel = if (ordersCount == 1) "1 orden" else "$ordersCount órdenes"
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Arqueo y Cierre de Caja (Día)") },
+        title = { Text("Arqueo y Cierre de Caja") },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
-                Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text("Ventas Totales: ${state.todayOrders.size} órdenes", style = MaterialTheme.typography.labelLarge)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            "RECAUDADO: $${String.format(Locale.US, "%.2f", state.todayTotalUSD)}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ReportPeriodPreset.entries.forEach { preset ->
+                        androidx.compose.material3.FilterChip(
+                            selected = state.reportPeriodPreset == preset,
+                            onClick = {
+                                when (preset) {
+                                    ReportPeriodPreset.SINGLE_DAY -> showSingleDatePicker = true
+                                    ReportPeriodPreset.CUSTOM_RANGE -> showRangeDatePicker = true
+                                    else -> onSelectPeriodPreset(preset)
+                                }
+                            },
+                            label = {
+                                Text(
+                                    preset.label,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("Desglose por Formas de Pago:", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Período: $periodLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
+                )
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "Ventas Totales: $ordersCountLabel",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Recaudado (Ventas): ${formatSignedUsd(state.reportTotalUSD)}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        if (state.reportRoundingSurplusUSD > 0.005) {
+                            Text(
+                                text = "Ajuste por redondeo (interno): +${formatSignedUsd(state.reportRoundingSurplusUSD)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        if (state.reportTipsUSD > 0.005) {
+                            Text(
+                                text = "Propinas: +${formatSignedUsd(state.reportTipsUSD)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                        Text(
+                            text = "Salidas manuales: ${formatOutflowUsd(state.reportManualExpensesUSD)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            text = "Delivery / Comisiones: ${formatOutflowUsd(state.reportDeliveryAndCommissionsUSD)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        Text(
+                            text = "NETO REAL EN CAJA: ${formatSignedUsd(state.reportNetRealCashUSD)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (state.reportNetRealCashUSD < -0.005) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Conversión Bs. a USD usando tasa actual: Bs. ${
+                                String.format(
+                                    Locale.US,
+                                    "%.2f",
+                                    state.safeExchangeRateVES
+                                )
+                            }/USD",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Formas de Pago (toca una fila para ver detalle):",
+                    style = MaterialTheme.typography.titleSmall
+                )
                 Spacer(modifier = Modifier.height(4.dp))
 
-                Text("• Efectivo ($ USD): $${String.format(Locale.US, "%.2f", state.todayUsdCash)}")
-                Text("• Efectivo (Bs. VES): Bs. ${String.format(Locale.US, "%.2f", state.todayVesCash)}")
-                Text("• Punto de Venta: Bs. ${String.format(Locale.US, "%.2f", state.todayVesCard)}")
-                Text("• Pago Móvil: Bs. ${String.format(Locale.US, "%.2f", state.todayVesPagoMovil)}")
-                if (state.todayDeliveryCount > 0) {
+                val paymentRows = listOf(
+                    ReportPaymentMethod.USD_CASH to state.reportNetUsdCash,
+                    ReportPaymentMethod.VES_CASH to state.reportNetVesCashInUSD,
+                    ReportPaymentMethod.VES_PAGO_MOVIL to state.reportNetVesPagoMovilInUSD,
+                    ReportPaymentMethod.VES_CARD to state.reportVesCardInUSD
+                )
+
+                paymentRows.forEach { (method, netUsd) ->
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clickable { selectedPaymentDetail = method }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val roundingHint = when (method) {
+                                ReportPaymentMethod.USD_CASH -> state.reportRoundingSurplusUsdCash
+                                    .takeIf { it > 0.005 }
+                                    ?.let { "Ajuste por redondeo: +${formatSignedUsd(it)}" }
+
+                                ReportPaymentMethod.VES_CASH -> state.reportRoundingSurplusVesCash
+                                    .takeIf { it > 0.005 }
+                                    ?.let { "Ajuste por redondeo: +${formatSignedVes(it)}" }
+
+                                ReportPaymentMethod.VES_PAGO_MOVIL -> state.reportRoundingSurplusVesPagoMovil
+                                    .takeIf { it > 0.005 }
+                                    ?.let { "Ajuste por redondeo: +${formatSignedVes(it)}" }
+
+                                ReportPaymentMethod.VES_CARD -> state.reportRoundingSurplusVesCard
+                                    .takeIf { it > 0.005 }
+                                    ?.let { "Ajuste por redondeo: +${formatSignedVes(it)}" }
+                            }
+                            val tipsHint = when (method) {
+                                ReportPaymentMethod.USD_CASH -> state.reportTipsUsdCash
+                                    .takeIf { it > 0.005 }
+                                    ?.let { "Propina imputada: +${formatSignedUsd(it)}" }
+
+                                ReportPaymentMethod.VES_CASH -> state.reportTipsVesCash
+                                    .takeIf { it > 0.005 }
+                                    ?.let { "Propina imputada: +${formatSignedVes(it)}" }
+
+                                ReportPaymentMethod.VES_PAGO_MOVIL -> state.reportTipsVesPagoMovil
+                                    .takeIf { it > 0.005 }
+                                    ?.let { "Propina imputada: +${formatSignedVes(it)}" }
+
+                                ReportPaymentMethod.VES_CARD -> state.reportTipsVesCard
+                                    .takeIf { it > 0.005 }
+                                    ?.let { "Propina imputada: +${formatSignedVes(it)}" }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = method.label,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                if (roundingHint != null) {
+                                    Text(
+                                        text = roundingHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                if (tipsHint != null) {
+                                    Text(
+                                        text = tipsHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
+                            }
+                            Text(
+                                text = formatSignedUsd(netUsd),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (netUsd < -0.005) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "›",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                val periodServiceCount =
+                    state.reportStaffCommissionSummaries.sumOf { it.serviceCount }
+                if (periodServiceCount > 0 || state.reportServicesRevenueUSD > 0.0) {
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "• Deliverys Hoy: ${state.todayDeliveryCount} envío(s) — Envíos en factura: $${String.format(Locale.US, "%.2f", state.todayDeliveryFeesUSD)} (${state.todayImmediateDeliveryCount} inmediato/app)",
-                        color = MaterialTheme.colorScheme.primary
+                        text = "• Servicios: $periodServiceCount serv. — Facturado: $${
+                            String.format(
+                                Locale.US,
+                                "%.2f",
+                                state.reportServicesRevenueUSD
+                            )
+                        } (Comisiones: $${
+                            String.format(
+                                Locale.US,
+                                "%.2f",
+                                state.reportTotalCommissionsUSD
+                            )
+                        })",
+                        color = MaterialTheme.colorScheme.secondary,
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
 
-                // Tarjeta de Liquidación Semanal (Solo Repartidores Fijos Acumulados en últimos 7 días)
+                if (state.reportDeliveryCount > 0) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "• Deliverys: ${state.reportDeliveryCount} envío(s) — Envíos en factura: $${
+                            String.format(
+                                Locale.US,
+                                "%.2f",
+                                state.reportDeliveryFeesUSD
+                            )
+                        } (${state.reportImmediateDeliveryCount} inmediato/app)",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                if (state.reportTipsUSD > 0.005) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (state.tipDistributionMode == TipDistributionMode.SHARED_POOL) {
+                                        "Propinas (Compartida)"
+                                    } else {
+                                        "Propinas (Individual)"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                TextButton(onClick = { onShareTipsReport(periodLabel) }) {
+                                    Text(
+                                        "Compartir",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                            val tipsCountLabel = if (state.reportTipsCount == 1) {
+                                "1 propina"
+                            } else {
+                                "${state.reportTipsCount} propinas"
+                            }
+                            Text(
+                                text = "Acumulado (equiv. USD): +${formatSignedUsd(state.reportTipsUSD)} ($tipsCountLabel)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                            Text(
+                                text = "Moneda USD | Efectivo: +${formatSignedUsd(state.reportTipsUsdCash)}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                text = "Moneda Bs. | Total: +${formatSignedVes(state.reportTipsVesTotal)} (equiv. +${formatSignedUsd(state.reportTipsVesEquivUSD)})",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (state.reportTipsVesCash > 0.005) {
+                                Text(
+                                    text = "   - Efectivo (Bs.): +${formatSignedVes(state.reportTipsVesCash)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (state.reportTipsVesPagoMovil > 0.005) {
+                                Text(
+                                    text = "   - Pago Móvil: +${formatSignedVes(state.reportTipsVesPagoMovil)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (state.reportTipsVesCard > 0.005) {
+                                Text(
+                                    text = "   - Punto de Venta: +${formatSignedVes(state.reportTipsVesCard)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (state.tipDistributionMode == TipDistributionMode.INDIVIDUAL &&
+                                state.reportTipBreakdown.isNotEmpty()
+                            ) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                Text(
+                                    text = "Desglose por empleado:",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                state.reportTipBreakdown.forEach { row ->
+                                    val rowCountLabel = if (row.count == 1) "1 propina" else "${row.count} propinas"
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "• ${row.recipientLabel} ($rowCountLabel)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "+${formatSignedUsd(row.totalUSD)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.tertiary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (state.reportStaffCommissionSummaries.isNotEmpty() || state.reportServicesRevenueUSD > 0.0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Comisiones por Especialista",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                TextButton(onClick = onShareDailyCommissionsReport) {
+                                    Text(
+                                        "Compartir hoy",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Comisiones: $${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        state.reportTotalCommissionsUSD
+                                    )
+                                } • Neto Local: $${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        state.reportNetAfterCommissionsUSD
+                                    )
+                                }",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+
+                            state.reportStaffCommissionSummaries.forEach { staff ->
+                                val commBs = staff.totalCommissionUSD * state.safeExchangeRateVES
+                                Text(
+                                    text = "• ${staff.staffName}: ${staff.serviceCount} serv. (Gen: $${
+                                        String.format(
+                                            Locale.US,
+                                            "%.2f",
+                                            staff.totalServicesRevenueUSD
+                                        )
+                                    }) → Com: $${
+                                        String.format(
+                                            Locale.US,
+                                            "%.2f",
+                                            staff.totalCommissionUSD
+                                        )
+                                    } (Bs. ${String.format(Locale.US, "%.2f", commBs)})",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (state.weeklyTotalDeliveries > 0) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Card(
@@ -865,23 +1615,35 @@ fun SalesReportDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "🛵 Liquidación Semanal Repartidores (7d)",
+                                    text = "Liquidación Semanal Repartidores (7d)",
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 TextButton(onClick = onShareWeeklyDeliveryReport) {
-                                    Text("📤 Compartir", style = MaterialTheme.typography.labelSmall)
+                                    Text("Compartir", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                             Text(
-                                text = "Acumulado por pagar: ${state.weeklyTotalDeliveries} envío(s) • $${String.format(Locale.US, "%.2f", state.weeklyTotalDeliveryFeesUSD)}",
+                                text = "Acumulado por pagar: ${state.weeklyTotalDeliveries} envío(s) • $${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        state.weeklyTotalDeliveryFeesUSD
+                                    )
+                                }",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
 
                             state.weeklyDeliverySummaries.forEach { rider ->
-                                val feeBs = rider.totalFeesUSD * state.exchangeRateVES
+                                val feeBs = rider.totalFeesUSD * state.safeExchangeRateVES
                                 Text(
-                                    text = "👤 ${rider.providerName}: ${rider.deliveryCount} envío(s) → $${String.format(Locale.US, "%.2f", rider.totalFeesUSD)} (Bs. ${String.format(Locale.US, "%.2f", feeBs)})",
+                                    text = "• ${rider.providerName}: ${rider.deliveryCount} envío(s) → $${
+                                        String.format(
+                                            Locale.US,
+                                            "%.2f",
+                                            rider.totalFeesUSD
+                                        )
+                                    } (Bs. ${String.format(Locale.US, "%.2f", feeBs)})",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -908,11 +1670,17 @@ fun SalesReportDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Text("Últimas Ventas Registradas (Toca para ver detalle):", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Ventas del Período (Toca para ver detalle):",
+                    style = MaterialTheme.typography.titleSmall
+                )
                 Spacer(modifier = Modifier.height(6.dp))
 
-                if (state.todayOrders.isEmpty()) {
-                    Text("No hay ventas registradas el día de hoy.", style = MaterialTheme.typography.bodySmall)
+                if (state.reportOrders.isEmpty()) {
+                    Text(
+                        "No hay ventas registradas en el período seleccionado.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 } else if (filteredOrders.isEmpty()) {
                     Text(
                         text = "No se encontraron órdenes para \"${state.orderSearchQuery}\".",
@@ -967,15 +1735,16 @@ fun SalesReportDialog(
                                                 append(" • ${order.customerName}")
                                             }
                                             if (order.hasDelivery) {
-                                                val tag = order.deliveryProviderName.ifBlank { "Delivery" }
-                                                append(" • 🛵 $tag")
+                                                val tag =
+                                                    order.deliveryProviderName.ifBlank { "Delivery" }
+                                                append(" • Delivery: $tag")
                                             }
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = if (order.isCancelled) "Excluida del arqueo" else "Toca para desglosar pedido 🔎",
+                                        text = if (order.isCancelled) "Excluida del arqueo" else "Toca para desglosar pedido",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (order.isCancelled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
                                     )
@@ -998,8 +1767,406 @@ fun SalesReportDialog(
             }
         }
     )
+
+    if (showSingleDatePicker) {
+        val initUtc = localDayMillisToUtcPickerMillis(
+            if (state.reportStartDateMillis > 0L) state.reportStartDateMillis else System.currentTimeMillis()
+        )
+        val singlePickerState = androidx.compose.material3.rememberDatePickerState(
+            initialSelectedDateMillis = initUtc
+        )
+        androidx.compose.material3.DatePickerDialog(
+            onDismissRequest = { showSingleDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        singlePickerState.selectedDateMillis?.let { utcMillis ->
+                            onSelectSingleDate(utcPickerMillisToLocalDayStart(utcMillis))
+                        }
+                        showSingleDatePicker = false
+                    },
+                    enabled = singlePickerState.selectedDateMillis != null
+                ) {
+                    Text("Aplicar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSingleDatePicker = false }) {
+                    Text("Cancelar")
+                }
+            }
+        ) {
+            androidx.compose.material3.DatePicker(state = singlePickerState)
+        }
+    }
+
+    if (showRangeDatePicker) {
+        val initStartUtc = localDayMillisToUtcPickerMillis(
+            if (state.reportStartDateMillis > 0L) state.reportStartDateMillis else System.currentTimeMillis()
+        )
+        val initEndUtc = localDayMillisToUtcPickerMillis(
+            if (state.reportEndDateMillis > 0L) state.reportEndDateMillis else System.currentTimeMillis()
+        )
+        val rangePickerState = androidx.compose.material3.rememberDateRangePickerState(
+            initialSelectedStartDateMillis = initStartUtc,
+            initialSelectedEndDateMillis = initEndUtc
+        )
+        androidx.compose.material3.DatePickerDialog(
+            onDismissRequest = { showRangeDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val sUtc = rangePickerState.selectedStartDateMillis
+                        val eUtc = rangePickerState.selectedEndDateMillis
+                        if (sUtc != null && eUtc != null) {
+                            onSelectCustomRange(
+                                utcPickerMillisToLocalDayStart(sUtc),
+                                utcPickerMillisToLocalDayStart(eUtc)
+                            )
+                        } else if (sUtc != null) {
+                            val singleLocal = utcPickerMillisToLocalDayStart(sUtc)
+                            onSelectCustomRange(singleLocal, singleLocal)
+                        }
+                        showRangeDatePicker = false
+                    },
+                    enabled = rangePickerState.selectedStartDateMillis != null
+                ) {
+                    Text("Aplicar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRangeDatePicker = false }) {
+                    Text("Cancelar")
+                }
+            }
+        ) {
+            androidx.compose.material3.DateRangePicker(
+                state = rangePickerState,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+
+    if (selectedPaymentDetail != null) {
+        PaymentMethodDetailDialog(
+            method = selectedPaymentDetail!!,
+            state = state,
+            onDismiss = { selectedPaymentDetail = null }
+        )
+    }
 }
 
+@Composable
+private fun PaymentMethodDetailDialog(
+    method: ReportPaymentMethod,
+    state: PosUiState,
+    onDismiss: () -> Unit
+) {
+    val rate = state.safeExchangeRateVES
+    val movementsForMethod = remember(state.reportCashMovements, method) {
+        (state.reportChangeMovements +
+                state.reportManualExpenseMovements +
+                state.reportDeliveryAndCommissionMovements +
+                state.reportRoundingSurplusMovements +
+                state.reportTipMovements)
+            .filter { it.paymentMethod.equals(method.code, ignoreCase = true) }
+            .sortedByDescending { it.timestamp }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(method.label) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                when (method) {
+                    ReportPaymentMethod.USD_CASH -> {
+                        Text(
+                            "Bruto cobrado: ${formatSignedUsd(state.reportUsdCash)}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "Vueltos entregados: ${formatOutflowUsd(state.reportChangeUsdCash)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Salidas manuales: ${formatOutflowUsd(state.reportManualExpensesUsdCash)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            "Delivery / Comisiones: ${formatOutflowUsd(state.reportDeliveryCommissionsUsdCash)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        Text(
+                            text = "Neto real en caja: ${formatSignedUsd(state.reportNetUsdCash)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (state.reportNetUsdCash < -0.005) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    ReportPaymentMethod.VES_CASH -> {
+                        Text(
+                            "Bruto cobrado: ${formatSignedVes(state.reportVesCash)}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "Vueltos entregados: ${formatOutflowVes(state.reportChangeVesCash)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Salidas manuales: ${formatOutflowVes(state.reportManualExpensesVesCash)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            "Delivery / Comisiones: ${formatOutflowVes(state.reportDeliveryCommissionsVesCash)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        Text(
+                            text = "Neto real (Bs.): ${formatSignedVes(state.reportNetVesCash)}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (state.reportNetVesCash < -0.005) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Equivalente USD (tasa Bs. ${
+                                String.format(
+                                    Locale.US,
+                                    "%.2f",
+                                    rate
+                                )
+                            }): ${formatSignedUsd(state.reportNetVesCashInUSD)}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (state.reportNetVesCashInUSD < -0.005) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    ReportPaymentMethod.VES_PAGO_MOVIL -> {
+                        Text(
+                            "Bruto cobrado: ${formatSignedVes(state.reportVesPagoMovil)}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "Vueltos entregados: ${formatOutflowVes(state.reportChangeVesPagoMovil)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Salidas manuales: ${formatOutflowVes(state.reportManualExpensesVesPagoMovil)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            "Delivery / Comisiones: ${formatOutflowVes(state.reportDeliveryCommissionsVesPagoMovil)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        Text(
+                            text = "Neto real (Bs.): ${formatSignedVes(state.reportNetVesPagoMovil)}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (state.reportNetVesPagoMovil < -0.005) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Equivalente USD (tasa Bs. ${
+                                String.format(
+                                    Locale.US,
+                                    "%.2f",
+                                    rate
+                                )
+                            }): ${formatSignedUsd(state.reportNetVesPagoMovilInUSD)}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (state.reportNetVesPagoMovilInUSD < -0.005) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    ReportPaymentMethod.VES_CARD -> {
+                        Text(
+                            "Bruto cobrado: ${formatSignedVes(state.reportVesCard)}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "Vueltos / Salidas: Bs. 0.00 (no aplica)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        Text(
+                            text = "Neto real (Bs.): ${formatSignedVes(state.reportVesCard)}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Equivalente USD (tasa Bs. ${
+                                String.format(
+                                    Locale.US,
+                                    "%.2f",
+                                    rate
+                                )
+                            }): ${formatSignedUsd(state.reportVesCardInUSD)}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                val methodRoundingAmount = when (method) {
+                    ReportPaymentMethod.USD_CASH -> state.reportRoundingSurplusUsdCash
+                    ReportPaymentMethod.VES_CASH -> state.reportRoundingSurplusVesCash
+                    ReportPaymentMethod.VES_PAGO_MOVIL -> state.reportRoundingSurplusVesPagoMovil
+                    ReportPaymentMethod.VES_CARD -> state.reportRoundingSurplusVesCard
+                }
+                val methodTipsAmount = when (method) {
+                    ReportPaymentMethod.USD_CASH -> state.reportTipsUsdCash
+                    ReportPaymentMethod.VES_CASH -> state.reportTipsVesCash
+                    ReportPaymentMethod.VES_PAGO_MOVIL -> state.reportTipsVesPagoMovil
+                    ReportPaymentMethod.VES_CARD -> state.reportTipsVesCard
+                }
+                if (methodRoundingAmount > 0.005) {
+                    val formattedRounding = if (method == ReportPaymentMethod.USD_CASH) {
+                        "+${formatSignedUsd(methodRoundingAmount)}"
+                    } else {
+                        "+${formatSignedVes(methodRoundingAmount)}"
+                    }
+                    Text(
+                        text = "Ajuste por redondeo (interno): $formattedRounding",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Text(
+                        text = "Ya incluido en el total cobrado de la orden (no se suma dos veces).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (methodTipsAmount > 0.005) {
+                    val formattedTips = if (method == ReportPaymentMethod.USD_CASH) {
+                        "+${formatSignedUsd(methodTipsAmount)}"
+                    } else {
+                        "+${formatSignedVes(methodTipsAmount)}"
+                    }
+                    Text(
+                        text = "Propinas imputadas: $formattedTips",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                    Text(
+                        text = "Ya incluidas en el total cobrado de la orden (no se suman dos veces).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (movementsForMethod.isNotEmpty()) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    Text(
+                        "Movimientos registrados:",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    movementsForMethod.forEach { mov ->
+                        val normalizedType = mov.type.uppercase(Locale.US)
+                        val isPositiveEntry =
+                            normalizedType == "ROUNDING_SURPLUS" || normalizedType == "TIP"
+                        val typeLabel = when (normalizedType) {
+                            "CHANGE" -> "Vuelto"
+                            "MANUAL_EXPENSE" -> "Salida manual"
+                            "DELIVERY_IMMEDIATE" -> "Delivery"
+                            "COMMISSION_PAYOUT" -> "Comisión"
+                            "ROUNDING_SURPLUS" -> "Ajuste por redondeo"
+                            "TIP" -> "Propina"
+                            else -> mov.type
+                        }
+                        val rowText = if (isPositiveEntry && mov.referenceLabel.isNotBlank()) {
+                            mov.referenceLabel
+                        } else {
+                            "$typeLabel: ${mov.referenceLabel}"
+                        }
+                        val amountText = if (method == ReportPaymentMethod.USD_CASH) {
+                            if (isPositiveEntry) "+${formatSignedUsd(mov.amountUSD)}"
+                            else formatOutflowUsd(mov.amountUSD)
+                        } else {
+                            if (isPositiveEntry) "+${formatSignedVes(mov.amountVES)}"
+                            else formatOutflowVes(mov.amountVES)
+                        }
+                        val amountColor = when (normalizedType) {
+                            "ROUNDING_SURPLUS" -> MaterialTheme.colorScheme.secondary
+                            "TIP" -> MaterialTheme.colorScheme.tertiary
+                            else -> MaterialTheme.colorScheme.error
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = rowText,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = amountText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = amountColor
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
+}
+
+private fun utcPickerMillisToLocalDayStart(utcMillis: Long): Long {
+    val utcCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = utcMillis
+    }
+    return java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.YEAR, utcCal.get(java.util.Calendar.YEAR))
+        set(java.util.Calendar.MONTH, utcCal.get(java.util.Calendar.MONTH))
+        set(java.util.Calendar.DAY_OF_MONTH, utcCal.get(java.util.Calendar.DAY_OF_MONTH))
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+private fun localDayMillisToUtcPickerMillis(localMillis: Long): Long {
+    val localCal = java.util.Calendar.getInstance().apply {
+        timeInMillis = localMillis
+    }
+    return java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+        set(java.util.Calendar.YEAR, localCal.get(java.util.Calendar.YEAR))
+        set(java.util.Calendar.MONTH, localCal.get(java.util.Calendar.MONTH))
+        set(java.util.Calendar.DAY_OF_MONTH, localCal.get(java.util.Calendar.DAY_OF_MONTH))
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+private fun formatReportDate(millis: Long): String {
+    val safeMillis = if (millis > 0L) millis else System.currentTimeMillis()
+    val formatter = java.text.SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+    return formatter.format(java.util.Date(safeMillis))
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun CheckoutDialog(
     state: PosUiState,
@@ -1011,6 +2178,15 @@ fun CheckoutDialog(
     onAutoFillVesCash: () -> Unit,
     onAutoFillVesCard: () -> Unit,
     onAutoFillVesPagoMovil: () -> Unit,
+    onToggleChangeWaived: (Boolean) -> Unit = {},
+    onChangeResolutionModeSelected: (com.bambufoodtruck.pos.domain.ChangeResolutionMode) -> Unit = {},
+    onTipRecipientSelected: (TipRecipientOption) -> Unit = {},
+    onChangeUsdCashChanged: (Double) -> Unit = {},
+    onChangeVesCashChanged: (Double) -> Unit = {},
+    onChangeVesPagoMovilChanged: (Double) -> Unit = {},
+    onAutoFillChangeUsdCash: () -> Unit = {},
+    onAutoFillChangeVesCash: () -> Unit = {},
+    onAutoFillChangeVesPagoMovil: () -> Unit = {},
     onTogglePrint: (Boolean) -> Unit,
     onToggleWhatsApp: (Boolean) -> Unit,
     onPhoneChanged: (String) -> Unit,
@@ -1023,6 +2199,7 @@ fun CheckoutDialog(
     onNewFixedRiderInputChanged: (String) -> Unit = {},
     onAddFixedRider: () -> Unit = {},
     onRemoveFixedRider: (String) -> Unit = {},
+    onOpenTechnicalProfile: () -> Unit = {},
     onConfirmPayment: () -> Unit
 ) {
     AlertDialog(
@@ -1043,19 +2220,43 @@ fun CheckoutDialog(
                     Column(modifier = Modifier.padding(12.dp)) {
                         if (state.deliveryType != com.bambufoodtruck.pos.domain.DeliveryType.NONE) {
                             Text(
-                                text = "Productos: $${String.format(Locale.US, "%.2f", state.productsSubtotalUSD)} + Delivery: $${String.format(Locale.US, "%.2f", state.activeDeliveryFeeUSD)}",
+                                text = "Productos: $${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        state.productsSubtotalUSD
+                                    )
+                                } + Delivery: $${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        state.activeDeliveryFeeUSD
+                                    )
+                                }",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.secondary
                             )
                         }
                         Text(
-                            text = "Total Orden: $${String.format(Locale.US, "%.2f", state.totalUSD)} | Bs. ${String.format(Locale.US, "%.2f", state.totalVES)}",
+                            text = "Total Orden: $${
+                                String.format(
+                                    Locale.US,
+                                    "%.2f",
+                                    state.totalUSD
+                                )
+                            } | Bs. ${String.format(Locale.US, "%.2f", state.totalVES)}",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                        if (state.remainingUSD > 0.001) {
+                        if (state.remainingUSD > 0.0) {
                             Text(
-                                text = "RESTANTE: $${String.format(Locale.US, "%.2f", state.remainingUSD)} / Bs. ${String.format(Locale.US, "%.2f", state.remainingVES)}",
+                                text = "RESTANTE: $${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        state.remainingUSD
+                                    )
+                                } / Bs. ${String.format(Locale.US, "%.2f", state.remainingVES)}",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -1118,17 +2319,18 @@ fun CheckoutDialog(
 
                         if (state.deliveryType != com.bambufoodtruck.pos.domain.DeliveryType.NONE) {
                             // Selector de liquidación del envío según canal (App Externa vs. Repartidor Propio)
-                            val settlementOptions = if (state.deliveryType == com.bambufoodtruck.pos.domain.DeliveryType.EXTERNAL_APP) {
-                                listOf(
-                                    com.bambufoodtruck.pos.domain.DeliverySettlementMode.COMPANY_PAYS to "🏢 Paga Empresa",
-                                    com.bambufoodtruck.pos.domain.DeliverySettlementMode.CUSTOMER_PAYS_DIRECT to "🙋 Paga Cliente"
-                                )
-                            } else {
-                                listOf(
-                                    com.bambufoodtruck.pos.domain.DeliverySettlementMode.WEEKLY_ACCUMULATED to "📅 Acumular Sem.",
-                                    com.bambufoodtruck.pos.domain.DeliverySettlementMode.IMMEDIATE_PER_TRIP to "💵 Pago Inmediato"
-                                )
-                            }
+                            val settlementOptions =
+                                if (state.deliveryType == com.bambufoodtruck.pos.domain.DeliveryType.EXTERNAL_APP) {
+                                    listOf(
+                                        com.bambufoodtruck.pos.domain.DeliverySettlementMode.COMPANY_PAYS to "🏢 Paga Empresa",
+                                        com.bambufoodtruck.pos.domain.DeliverySettlementMode.CUSTOMER_PAYS_DIRECT to "🙋 Paga Cliente"
+                                    )
+                                } else {
+                                    listOf(
+                                        com.bambufoodtruck.pos.domain.DeliverySettlementMode.WEEKLY_ACCUMULATED to "📅 Acumular Sem.",
+                                        com.bambufoodtruck.pos.domain.DeliverySettlementMode.IMMEDIATE_PER_TRIP to "💵 Pago Inmediato"
+                                    )
+                                }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1141,21 +2343,28 @@ fun CheckoutDialog(
                                             onClick = { onDeliverySettlementModeChanged(modeOpt) },
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text(modeLabel, style = MaterialTheme.typography.labelSmall)
+                                            Text(
+                                                modeLabel,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
                                         }
                                     } else {
                                         androidx.compose.material3.OutlinedButton(
                                             onClick = { onDeliverySettlementModeChanged(modeOpt) },
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text(modeLabel, style = MaterialTheme.typography.labelSmall)
+                                            Text(
+                                                modeLabel,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
                                         }
                                     }
                                 }
                             }
 
-                            val isCustomerPaysDirect = state.deliveryType == com.bambufoodtruck.pos.domain.DeliveryType.EXTERNAL_APP &&
-                                    state.deliverySettlementMode == com.bambufoodtruck.pos.domain.DeliverySettlementMode.CUSTOMER_PAYS_DIRECT
+                            val isCustomerPaysDirect =
+                                state.deliveryType == com.bambufoodtruck.pos.domain.DeliveryType.EXTERNAL_APP &&
+                                        state.deliverySettlementMode == com.bambufoodtruck.pos.domain.DeliverySettlementMode.CUSTOMER_PAYS_DIRECT
 
                             if (isCustomerPaysDirect) {
                                 Text(
@@ -1177,12 +2386,21 @@ fun CheckoutDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    listOf(0.0 to "Gratis", 1.0 to "$1", 2.0 to "$2", 3.0 to "$3", 5.0 to "$5").forEach { (presetFee, presetLabel) ->
+                                    listOf(
+                                        0.0 to "Gratis",
+                                        1.0 to "$1",
+                                        2.0 to "$2",
+                                        3.0 to "$3",
+                                        5.0 to "$5"
+                                    ).forEach { (presetFee, presetLabel) ->
                                         androidx.compose.material3.OutlinedButton(
                                             onClick = { onDeliveryFeeChanged(presetFee) },
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text(presetLabel, style = MaterialTheme.typography.labelSmall)
+                                            Text(
+                                                presetLabel,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
                                         }
                                     }
                                 }
@@ -1198,7 +2416,10 @@ fun CheckoutDialog(
                                 if (state.fixedDeliveryRiders.isNotEmpty()) {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         state.fixedDeliveryRiders.forEach { rider ->
-                                            val isSelectedRider = state.deliveryProviderName.equals(rider, ignoreCase = true)
+                                            val isSelectedRider = state.deliveryProviderName.equals(
+                                                rider,
+                                                ignoreCase = true
+                                            )
                                             Card(
                                                 onClick = { onDeliveryProviderChanged(rider) },
                                                 colors = CardDefaults.cardColors(
@@ -1213,7 +2434,10 @@ fun CheckoutDialog(
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                        .padding(
+                                                            horizontal = 10.dp,
+                                                            vertical = 4.dp
+                                                        ),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
@@ -1265,21 +2489,35 @@ fun CheckoutDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    listOf("Yummy", "Ridery", "Yango", "PedidosYa").forEach { appName ->
-                                        val isSelApp = state.deliveryProviderName.equals(appName, ignoreCase = true)
+                                    listOf(
+                                        "Yummy",
+                                        "Ridery",
+                                        "Yango",
+                                        "PedidosYa"
+                                    ).forEach { appName ->
+                                        val isSelApp = state.deliveryProviderName.equals(
+                                            appName,
+                                            ignoreCase = true
+                                        )
                                         if (isSelApp) {
                                             Button(
                                                 onClick = { onDeliveryProviderChanged(appName) },
                                                 modifier = Modifier.weight(1f)
                                             ) {
-                                                Text(appName, style = MaterialTheme.typography.labelSmall)
+                                                Text(
+                                                    appName,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
                                             }
                                         } else {
                                             androidx.compose.material3.OutlinedButton(
                                                 onClick = { onDeliveryProviderChanged(appName) },
                                                 modifier = Modifier.weight(1f)
                                             ) {
-                                                Text(appName, style = MaterialTheme.typography.labelSmall)
+                                                Text(
+                                                    appName,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
                                             }
                                         }
                                     }
@@ -1318,7 +2556,7 @@ fun CheckoutDialog(
                     onAmountChanged = onVesCashChanged,
                     label = "Efectivo (Bs. VES)",
                     modifier = Modifier.fillMaxWidth(),
-                    trailingButton = if (state.remainingVES > 0.01) {
+                    trailingButton = if (state.remainingVES > 0.0) {
                         { TextButton(onClick = onAutoFillVesCash) { Text("+ Restante") } }
                     } else null
                 )
@@ -1330,7 +2568,7 @@ fun CheckoutDialog(
                     onAmountChanged = onVesCardChanged,
                     label = "Tarjeta / Punto (Bs. VES)",
                     modifier = Modifier.fillMaxWidth(),
-                    trailingButton = if (state.remainingVES > 0.01) {
+                    trailingButton = if (state.remainingVES > 0.0) {
                         { TextButton(onClick = onAutoFillVesCard) { Text("+ Restante") } }
                     } else null
                 )
@@ -1342,31 +2580,292 @@ fun CheckoutDialog(
                     onAmountChanged = onVesPagoMovilChanged,
                     label = "Pago Móvil (Bs. VES)",
                     modifier = Modifier.fillMaxWidth(),
-                    trailingButton = if (state.remainingVES > 0.01) {
+                    trailingButton = if (state.remainingVES > 0.0) {
                         { TextButton(onClick = onAutoFillVesPagoMovil) { Text("+ Restante") } }
                     } else null
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                if (state.changeUSD > 0.01) {
-                    Text("Vuelto USD: $${String.format(Locale.US, "%.2f", state.changeUSD)}", style = MaterialTheme.typography.bodyLarge)
-                    Text("Vuelto VES: Bs. ${String.format(Locale.US, "%.2f", state.changeVES)}", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                if (state.changeCents > 0L) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Vuelto a Entregar: $${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        state.changeUSD
+                                    )
+                                } / Bs. ${String.format(Locale.US, "%.2f", state.changeVES)}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                com.bambufoodtruck.pos.domain.ChangeResolutionMode.entries.forEach { mode ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = state.changeResolutionMode == mode,
+                                        onClick = { onChangeResolutionModeSelected(mode) },
+                                        label = {
+                                            Text(
+                                                text = mode.label,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+
+                            when (state.changeResolutionMode) {
+                                com.bambufoodtruck.pos.domain.ChangeResolutionMode.ROUNDING_SURPLUS -> {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Solo Arqueo interno (no sale en ticket ni WhatsApp).",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        Text(
+                                            text = "Se imputará automáticamente a: ${state.predominantPaymentMethod.label}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+
+                                com.bambufoodtruck.pos.domain.ChangeResolutionMode.TIP -> {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "Se registrará como propina sin salida de vuelto en caja.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        Text(
+                                            text = "Imputada a: ${state.predominantPaymentMethod.label}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        if (state.tipDistributionMode == TipDistributionMode.INDIVIDUAL) {
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = "A quien asignar la propina (opcional):",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                val options = listOf(TipRecipientOption.UNASSIGNED) +
+                                                        state.availableTipRecipients
+                                                options.forEach { option ->
+                                                    val isSelected = if (option.name.isBlank()) {
+                                                        state.selectedTipRecipientName.isBlank()
+                                                    } else {
+                                                        state.selectedTipRecipientId == option.id &&
+                                                                state.selectedTipRecipientName.equals(
+                                                                    option.name,
+                                                                    ignoreCase = true
+                                                                )
+                                                    }
+                                                    androidx.compose.material3.FilterChip(
+                                                        selected = isSelected,
+                                                        onClick = { onTipRecipientSelected(option) },
+                                                        label = {
+                                                            Text(
+                                                                text = option.chipLabel,
+                                                                style = MaterialTheme.typography.labelSmall
+                                                            )
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                            if (state.availableTipRecipients.isEmpty()) {
+                                                Text(
+                                                    text = "Aún no hay especialistas ni usuarios activos cargados.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                com.bambufoodtruck.pos.domain.ChangeResolutionMode.RETURN_CHANGE -> {
+                                    when {
+                                        state.overAllocatedChangeCents > 0L -> {
+                                            Text(
+                                                text = "Exceso asignado: +$${
+                                                    String.format(
+                                                        Locale.US,
+                                                        "%.2f",
+                                                        state.overAllocatedChangeUSD
+                                                    )
+                                                } / +Bs. ${
+                                                    String.format(
+                                                        Locale.US,
+                                                        "%.2f",
+                                                        state.overAllocatedChangeUSD * state.safeExchangeRateVES
+                                                    )
+                                                }",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+
+                                        state.unallocatedChangeCents > 0L -> {
+                                            Text(
+                                                text = "Falta por asignar: $${
+                                                    String.format(
+                                                        Locale.US,
+                                                        "%.2f",
+                                                        state.unallocatedChangeUSD
+                                                    )
+                                                } / Bs. ${
+                                                    String.format(
+                                                        Locale.US,
+                                                        "%.2f",
+                                                        state.unallocatedChangeVES
+                                                    )
+                                                }",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+
+                                        else -> {
+                                            Text(
+                                                text = "Vuelto cuadrado correctamente",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+
+                                    PaymentAmountTextField(
+                                        amount = state.changeUsdCash,
+                                        onAmountChanged = onChangeUsdCashChanged,
+                                        label = "Vuelto Efectivo ($ USD)",
+                                        maxDecimals = 2,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        trailingButton = if (state.unallocatedChangeUSD > 0.0) {
+                                            { TextButton(onClick = onAutoFillChangeUsdCash) { Text("+ Resto") } }
+                                        } else null
+                                    )
+
+                                    PaymentAmountTextField(
+                                        amount = state.changeVesCash,
+                                        onAmountChanged = onChangeVesCashChanged,
+                                        label = "Vuelto Efectivo (Bs. VES)",
+                                        maxDecimals = 2,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        trailingButton = if (state.unallocatedChangeUSD > 0.0) {
+                                            { TextButton(onClick = onAutoFillChangeVesCash) { Text("+ Resto") } }
+                                        } else null
+                                    )
+
+                                    PaymentAmountTextField(
+                                        amount = state.changeVesPagoMovil,
+                                        onAmountChanged = onChangeVesPagoMovilChanged,
+                                        label = "Vuelto Pago Móvil (Bs. VES)",
+                                        maxDecimals = 2,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        trailingButton = if (state.unallocatedChangeUSD > 0.0) {
+                                            {
+                                                TextButton(onClick = onAutoFillChangeVesPagoMovil) {
+                                                    Text(
+                                                        "+ Resto"
+                                                    )
+                                                }
+                                            }
+                                        } else null
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (state.hasAnyProfileModuleEnabled) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val profile = state.activeTechnicalProfile
+                    val pIcon = when {
+                        profile.type == com.bambufoodtruck.pos.domain.TechnicalProfileType.VEHICLE -> "🚗"
+                        profile.type == com.bambufoodtruck.pos.domain.TechnicalProfileType.PET -> "🐾"
+                        state.canUseVehicleProfile && !state.canUsePetProfile -> "🚗"
+                        else -> "🐾"
+                    }
+                    Card(
+                        onClick = onOpenTechnicalProfile,
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (profile.isPresent) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (profile.isPresent) {
+                                    "$pIcon ${profile.shortSummaryLine}"
+                                } else {
+                                    "$pIcon Agregar Ficha Técnica (Opcional)"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (profile.isPresent) "✏️ Editar" else "+",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-                val canPrintThermal = state.isModuleEnabled(com.bambufoodtruck.pos.domain.PosModule.THERMAL_PRINTER)
-                val canSendWhatsApp = state.isModuleEnabled(com.bambufoodtruck.pos.domain.PosModule.WHATSAPP_ALERTS)
+                val canPrintThermal =
+                    state.isModuleEnabled(com.bambufoodtruck.pos.domain.PosModule.THERMAL_PRINTER)
+                val canSendWhatsApp =
+                    state.isModuleEnabled(com.bambufoodtruck.pos.domain.PosModule.WHATSAPP_ALERTS)
                 if (canPrintThermal || canSendWhatsApp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (canPrintThermal) {
-                            Checkbox(checked = state.shouldPrintReceipt, onCheckedChange = onTogglePrint)
+                            Checkbox(
+                                checked = state.shouldPrintReceipt,
+                                onCheckedChange = onTogglePrint
+                            )
                             Text("Ticket Térmico")
                             Spacer(modifier = Modifier.width(8.dp))
                         }
                         if (canSendWhatsApp) {
-                            Checkbox(checked = state.shouldSendWhatsApp, onCheckedChange = onToggleWhatsApp)
+                            Checkbox(
+                                checked = state.shouldSendWhatsApp,
+                                onCheckedChange = onToggleWhatsApp
+                            )
                             Text("WhatsApp")
                         }
                     }
@@ -1395,7 +2894,7 @@ fun CheckoutDialog(
         confirmButton = {
             Button(
                 onClick = onConfirmPayment,
-                enabled = state.isPaymentComplete
+                enabled = state.canCompleteCheckout
             ) {
                 Text("Finalizar y Cobrar")
             }
@@ -1457,7 +2956,10 @@ fun PaymentAmountTextField(
 fun ProductCard(product: Product, onClick: () -> Unit) {
     val hasVariants = product.variants.isNotEmpty()
     val isWeightProduct = !hasVariants &&
-            (product.isSoldByWeight || product.unitOfMeasure.equals("Kg", ignoreCase = true))
+            (product.isSoldByWeight || product.unitOfMeasure.equals(
+                "Kg",
+                ignoreCase = true
+            ))
 
     val isOutOfStock = if (hasVariants) {
         product.variants.all { it.trackStock && it.stockQuantity <= 0.0 }
@@ -1470,7 +2972,10 @@ fun ProductCard(product: Product, onClick: () -> Unit) {
             product.stockQuantity <= product.minStockAlert
 
     val stockDisplay = if (isWeightProduct || product.stockQuantity % 1.0 != 0.0) {
-        "${String.format(Locale.US, "%.2f", product.stockQuantity).trimEnd('0').trimEnd('.')} Kg"
+        "${
+            String.format(Locale.US, "%.2f", product.stockQuantity).trimEnd('0')
+                .trimEnd('.')
+        } Kg"
     } else {
         "${product.stockQuantity.toInt()}"
     }
@@ -1480,6 +2985,7 @@ fun ProductCard(product: Product, onClick: () -> Unit) {
             val minPrice = product.variants.minOfOrNull { it.priceUSD } ?: product.priceUSD
             "Desde $${minPrice}"
         }
+
         isWeightProduct -> "$${product.priceUSD}/Kg"
         else -> "$${product.priceUSD}"
     }
@@ -1487,7 +2993,9 @@ fun ProductCard(product: Product, onClick: () -> Unit) {
     Card(
         onClick = { if (!isOutOfStock) onClick() },
         colors = CardDefaults.cardColors(
-            containerColor = if (isOutOfStock) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant
+            containerColor = if (isOutOfStock) MaterialTheme.colorScheme.surfaceVariant.copy(
+                alpha = 0.5f
+            ) else MaterialTheme.colorScheme.surfaceVariant
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -1534,6 +3042,12 @@ fun ProductCard(product: Product, onClick: () -> Unit) {
                         text = "Disp: $stockDisplay",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (product.isService) {
+                    Text(
+                        text = "✂️ Servicio",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary
                     )
                 } else if (isWeightProduct) {
                     Text(
@@ -1583,9 +3097,10 @@ fun ProductImage(
                             BitmapFactory.decodeStream(stream)?.asImageBitmap()
                         }
                     } else {
-                        context.contentResolver.openInputStream(imageUriString.toUri())?.use { stream ->
-                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                        }
+                        context.contentResolver.openInputStream(imageUriString.toUri())
+                            ?.use { stream ->
+                                BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                            }
                     }
                 } catch (_: Exception) {
                     null
@@ -1615,32 +3130,99 @@ fun ProductImage(
 @Composable
 fun CartItemRow(
     item: CartItem,
+    fixedStaff: List<String> = emptyList(),
+    onAssignStaff: (String) -> Unit = {},
     onIncrease: () -> Unit,
     onDecrease: () -> Unit,
     onRemove: () -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(vertical = 4.dp)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = item.displayName, style = MaterialTheme.typography.bodyMedium)
-            Text(text = "$${String.format(Locale.US, "%.2f", item.subtotalUSD)}", style = MaterialTheme.typography.bodySmall)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = item.displayName, style = MaterialTheme.typography.bodyMedium)
+                val priceInfo = buildString {
+                    append("$${String.format(Locale.US, "%.2f", item.subtotalUSD)}")
+                    if (item.isServiceItem) {
+                        append(" • ✂️ Servicio")
+                        if (item.totalCommissionUSD > 0.0) {
+                            append(
+                                " (Com: $${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        item.totalCommissionUSD
+                                    )
+                                })"
+                            )
+                        }
+                    }
+                }
+                Text(text = priceInfo, style = MaterialTheme.typography.bodySmall)
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onDecrease) {
+                    Text(
+                        "-",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+                val qtyBadge = if (item.isWeightItem || item.quantity % 1.0 != 0.0) {
+                    "${String.format(Locale.US, "%.3f", item.quantity)} Kg"
+                } else {
+                    "${item.quantity.toInt()}"
+                }
+                Text(text = qtyBadge, modifier = Modifier.padding(horizontal = 4.dp))
+                IconButton(onClick = onIncrease) {
+                    Text(
+                        "+",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+                IconButton(onClick = onRemove) {
+                    Text(
+                        "✕",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onDecrease) { Text("-", style = MaterialTheme.typography.titleMedium) }
-            val qtyBadge = if (item.isWeightItem || item.quantity % 1.0 != 0.0) {
-                "${String.format(Locale.US, "%.3f", item.quantity)} Kg"
-            } else {
-                "${item.quantity.toInt()}"
+        if (item.isServiceItem && fixedStaff.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                fixedStaff.forEach { staff ->
+                    val isSelected = item.assignedStaffName.equals(staff, ignoreCase = true)
+                    if (isSelected) {
+                        Button(
+                            onClick = { onAssignStaff(staff) },
+                            modifier = Modifier.height(28.dp)
+                        ) {
+                            Text("✓ $staff", style = MaterialTheme.typography.labelSmall)
+                        }
+                    } else {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { onAssignStaff(staff) },
+                            modifier = Modifier.height(28.dp)
+                        ) {
+                            Text(staff, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
             }
-            Text(text = qtyBadge, modifier = Modifier.padding(horizontal = 4.dp))
-            IconButton(onClick = onIncrease) { Text("+", style = MaterialTheme.typography.titleMedium) }
-            IconButton(onClick = onRemove) { Text("✕", color = MaterialTheme.colorScheme.error) }
         }
     }
 }
@@ -1658,7 +3240,11 @@ fun PasswordAuthDialog(
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Ingresa la contraseña de administrador para configurar la información del negocio:",
+                    text = if (state.pendingPasswordTarget == PasswordTarget.CASH_REPORT) {
+                        "Ingresa la contraseña de administrador para consultar el Arqueo de Caja:"
+                    } else {
+                        "Ingresa la contraseña de administrador para configurar la información del negocio:"
+                    },
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -1715,9 +3301,10 @@ fun BusinessLogoImage(
                             BitmapFactory.decodeStream(stream)?.asImageBitmap()
                         }
                     } else {
-                        context.contentResolver.openInputStream(logoUriString.toUri())?.use { stream ->
-                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                        }
+                        context.contentResolver.openInputStream(logoUriString.toUri())
+                            ?.use { stream ->
+                                BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                            }
                     }
                 } catch (_: Exception) {
                     null
@@ -1742,6 +3329,7 @@ fun BusinessLogoImage(
         )
     }
 }
+
 @Composable
 fun BusinessSettingsDialog(
     state: PosUiState,
@@ -1757,6 +3345,8 @@ fun BusinessSettingsDialog(
     onBrandPaletteChanged: (com.bambufoodtruck.pos.ui.theme.BrandPalette) -> Unit = {},
     onVerticalEditionChanged: (com.bambufoodtruck.pos.domain.VerticalEdition) -> Unit = {},
     onToggleContractModule: (com.bambufoodtruck.pos.domain.PosModule) -> Unit = {},
+    onToggleRequireReportPassword: () -> Unit = {},
+    onTipDistributionModeChanged: (TipDistributionMode) -> Unit = {},
     onLicenseInputKeyChanged: (String) -> Unit = {},
     onActivateLicenseKey: () -> Unit = {},
     onMasterDevPinChanged: (String) -> Unit = {},
@@ -1771,24 +3361,43 @@ fun BusinessSettingsDialog(
     onOpenInventory: () -> Unit,
     onOpenHistory: () -> Unit = {},
     onRestoreBackupBundle: (com.bambufoodtruck.pos.core.RestoredBackupBundle) -> Unit = {},
+    onProductionResetCompleted: () -> Unit = {},
     onSave: () -> Unit
 ) {
     val settingsContext = LocalContext.current
     var showResetConfirm by remember { mutableStateOf(false) }
     var pairedPrinters by remember {
-        mutableStateOf(com.bambufoodtruck.pos.core.ThermalPrinterHelper.getPairedPrinters(settingsContext))
+        mutableStateOf(
+            com.bambufoodtruck.pos.core.ThermalPrinterHelper.getPairedPrinters(
+                settingsContext
+            )
+        )
     }
 
     val btPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         val connectGranted = permissions[Manifest.permission.BLUETOOTH_CONNECT] == true ||
-                com.bambufoodtruck.pos.core.ThermalPrinterHelper.hasBluetoothPermissions(settingsContext)
+                com.bambufoodtruck.pos.core.ThermalPrinterHelper.hasBluetoothPermissions(
+                    settingsContext
+                )
         if (connectGranted) {
-            pairedPrinters = com.bambufoodtruck.pos.core.ThermalPrinterHelper.getPairedPrinters(settingsContext)
-            Toast.makeText(settingsContext, "✅ Permiso Bluetooth concedido", Toast.LENGTH_SHORT).show()
+            pairedPrinters =
+                com.bambufoodtruck.pos.core.ThermalPrinterHelper.getPairedPrinters(
+                    settingsContext
+                )
+            Toast.makeText(
+                settingsContext,
+                "✅ Permiso Bluetooth concedido",
+                Toast.LENGTH_SHORT
+            )
+                .show()
         } else {
-            Toast.makeText(settingsContext, "⚠️ Permiso Bluetooth requerido para ver impresoras", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                settingsContext,
+                "⚠️ Permiso Bluetooth requerido para ver impresoras",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -1796,11 +3405,12 @@ fun BusinessSettingsDialog(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
         uri?.let {
-            val savedLogoUri = com.bambufoodtruck.pos.core.ImageStorageHelper.copyUriToInternalStorage(
-                context = settingsContext,
-                sourceUri = it,
-                prefix = "logo"
-            )
+            val savedLogoUri =
+                com.bambufoodtruck.pos.core.ImageStorageHelper.copyUriToInternalStorage(
+                    context = settingsContext,
+                    sourceUri = it,
+                    prefix = "logo"
+                )
             onLogoSelected(savedLogoUri ?: it.toString())
         }
     }
@@ -1811,7 +3421,10 @@ fun BusinessSettingsDialog(
         if (uri != null) {
             kotlin.concurrent.thread {
                 try {
-                    val bundle = com.bambufoodtruck.pos.core.BackupHelper.readBackupFromUri(settingsContext, uri)
+                    val bundle = com.bambufoodtruck.pos.core.BackupHelper.readBackupFromUri(
+                        settingsContext,
+                        uri
+                    )
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         onRestoreBackupBundle(bundle)
                     }
@@ -1874,7 +3487,10 @@ fun BusinessSettingsDialog(
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
                 // TARJETA DE LICENCIA Y SUSCRIPCIÓN
-                Text("🔐 Licencia y Suscripción:", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "🔐 Licencia y Suscripción:",
+                    style = MaterialTheme.typography.titleSmall
+                )
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Card(
@@ -1912,12 +3528,25 @@ fun BusinessSettingsDialog(
                             )
                             TextButton(
                                 onClick = {
-                                    val clipboard = settingsContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("DeviceID", state.deviceFingerprint))
-                                    Toast.makeText(settingsContext, "📋 ID de equipo copiado", Toast.LENGTH_SHORT).show()
+                                    val clipboard =
+                                        settingsContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        android.content.ClipData.newPlainText(
+                                            "DeviceID",
+                                            state.deviceFingerprint
+                                        )
+                                    )
+                                    Toast.makeText(
+                                        settingsContext,
+                                        "📋 ID de equipo copiado",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             ) {
-                                Text("📋 Copiar ID", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    "📋 Copiar ID",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             }
                         }
 
@@ -1955,7 +3584,10 @@ fun BusinessSettingsDialog(
 
                 var isModulesExpanded by remember { mutableStateOf(false) }
 
-                Text("🏢 Edición Vertical del Contrato:", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "🏢 Edición Vertical del Contrato:",
+                    style = MaterialTheme.typography.titleSmall
+                )
                 if (!state.canSwitchEditionsFreely) {
                     Text(
                         text = "Fijada por tu licencia activa. Licencia MASTER permite cambiar libremente.",
@@ -2062,7 +3694,8 @@ fun BusinessSettingsDialog(
                         if (isModulesExpanded) {
                             Spacer(modifier = Modifier.height(6.dp))
                             com.bambufoodtruck.pos.domain.PosModule.entries.forEach { module ->
-                                val isEnabled = state.editContractConfig.isModuleEnabled(module)
+                                val isEnabled =
+                                    state.editContractConfig.isModuleEnabled(module)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2075,11 +3708,78 @@ fun BusinessSettingsDialog(
                                         onCheckedChange = { onToggleContractModule(module) }
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(text = module.label, style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            text = module.label,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
                                         Text(
                                             text = module.description,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleRequireReportPassword() }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = state.editRequireReportPassword,
+                                    onCheckedChange = { onToggleRequireReportPassword() }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Pedir clave para Arqueo de Caja",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Text(
+                                        text = "Solicita la contraseña de administrador antes de abrir el Arqueo.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        Text(
+                            text = "Modalidad de Propinas:",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = state.editTipDistributionMode.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TipDistributionMode.entries.forEach { mode ->
+                                val isModeSelected = state.editTipDistributionMode == mode
+                                if (isModeSelected) {
+                                    Button(
+                                        onClick = { onTipDistributionModeChanged(mode) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = if (mode == TipDistributionMode.SHARED_POOL) "Compartida" else "Individual",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                } else {
+                                    androidx.compose.material3.OutlinedButton(
+                                        onClick = { onTipDistributionModeChanged(mode) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = if (mode == TipDistributionMode.SHARED_POOL) "Compartida" else "Individual",
+                                            style = MaterialTheme.typography.labelSmall
                                         )
                                     }
                                 }
@@ -2196,7 +3896,10 @@ fun BusinessSettingsDialog(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
-                Text("🖨️ Impresora Térmica Bluetooth:", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "🖨️ Impresora Térmica Bluetooth:",
+                    style = MaterialTheme.typography.titleSmall
+                )
                 Spacer(modifier = Modifier.height(6.dp))
 
                 // Selector de ancho de rollo: 58 mm vs 80 mm
@@ -2204,7 +3907,10 @@ fun BusinessSettingsDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(58 to "58 mm (32 col)", 80 to "80 mm (48 col)").forEach { (widthMm, label) ->
+                    listOf(
+                        58 to "58 mm (32 col)",
+                        80 to "80 mm (48 col)"
+                    ).forEach { (widthMm, label) ->
                         val isSelected = state.editPrinterPaperWidthMm == widthMm
                         if (isSelected) {
                             Button(
@@ -2227,7 +3933,8 @@ fun BusinessSettingsDialog(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 // Opción Simulador en Pantalla (Sin Impresora física)
-                val isSimSelected = state.editPrinterAddress == com.bambufoodtruck.pos.core.ThermalPrinterHelper.SIMULATOR_ADDRESS
+                val isSimSelected =
+                    state.editPrinterAddress == com.bambufoodtruck.pos.core.ThermalPrinterHelper.SIMULATOR_ADDRESS
                 Card(
                     onClick = {
                         onPrinterSelected(
@@ -2254,7 +3961,11 @@ fun BusinessSettingsDialog(
                             modifier = Modifier.weight(1f)
                         )
                         if (isSimSelected) {
-                            Text("✓ Activo", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "✓ Activo",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
@@ -2279,7 +3990,10 @@ fun BusinessSettingsDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(text = "🖨️ ${device.name}", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "🖨️ ${device.name}",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
                                 Text(
                                     text = device.address,
                                     style = MaterialTheme.typography.labelSmall,
@@ -2287,7 +4001,11 @@ fun BusinessSettingsDialog(
                                 )
                             }
                             if (isSelected) {
-                                Text("✓ Activa", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    "✓ Activa",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     }
@@ -2301,8 +4019,14 @@ fun BusinessSettingsDialog(
                 ) {
                     androidx.compose.material3.OutlinedButton(
                         onClick = {
-                            if (com.bambufoodtruck.pos.core.ThermalPrinterHelper.hasBluetoothPermissions(settingsContext)) {
-                                pairedPrinters = com.bambufoodtruck.pos.core.ThermalPrinterHelper.getPairedPrinters(settingsContext)
+                            if (com.bambufoodtruck.pos.core.ThermalPrinterHelper.hasBluetoothPermissions(
+                                    settingsContext
+                                )
+                            ) {
+                                pairedPrinters =
+                                    com.bambufoodtruck.pos.core.ThermalPrinterHelper.getPairedPrinters(
+                                        settingsContext
+                                    )
                                 if (pairedPrinters.isEmpty()) {
                                     Toast.makeText(
                                         settingsContext,
@@ -2355,7 +4079,10 @@ fun BusinessSettingsDialog(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
-                Text("Respaldo y Restauración Total:", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Respaldo y Restauración Total:",
+                    style = MaterialTheme.typography.titleSmall
+                )
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Button(
@@ -2392,36 +4119,6 @@ fun BusinessSettingsDialog(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
-                Text("Base de Datos y Pruebas:", style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(6.dp))
-
-                androidx.compose.material3.OutlinedButton(
-                    onClick = {
-                        val app = settingsContext.applicationContext as com.bambufoodtruck.pos.core.BambuApplication
-                        kotlin.concurrent.thread {
-                            kotlinx.coroutines.runBlocking {
-                                com.bambufoodtruck.pos.core.SeedDataHelper.forceReloadSeedData(
-                                    context = settingsContext,
-                                    database = app.database,
-                                    productRepository = app.productRepository
-                                )
-                            }
-                            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                Toast.makeText(
-                                    settingsContext,
-                                    "✅ Datos de prueba cargados (Café con variantes, Yogurt, Waffles)",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("🧪 Cargar Datos de Prueba (Seed Data)")
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
                 Button(
                     onClick = { showResetConfirm = true },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -2436,7 +4133,9 @@ fun BusinessSettingsDialog(
                 var isMasterPanelExpanded by remember { mutableStateOf(state.isMasterGeneratorUnlocked) }
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(
+                            alpha = 0.45f
+                        )
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2447,7 +4146,9 @@ fun BusinessSettingsDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { isMasterPanelExpanded = !isMasterPanelExpanded },
+                                .clickable {
+                                    isMasterPanelExpanded = !isMasterPanelExpanded
+                                },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2474,33 +4175,43 @@ fun BusinessSettingsDialog(
                                     text = "1. Selecciona el Plan:",
                                     style = MaterialTheme.typography.labelLarge
                                 )
-                                com.bambufoodtruck.pos.domain.LicensePlan.issuablePlans().forEach { plan ->
-                                    val selectedPlan = state.genLicensePlan == plan
-                                    Card(
-                                        onClick = { onGenLicensePlanChanged(plan) },
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = if (selectedPlan) {
-                                                MaterialTheme.colorScheme.primaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.surface
-                                            }
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                com.bambufoodtruck.pos.domain.LicensePlan.issuablePlans()
+                                    .forEach { plan ->
+                                        val selectedPlan = state.genLicensePlan == plan
+                                        Card(
+                                            onClick = { onGenLicensePlanChanged(plan) },
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = if (selectedPlan) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.surface
+                                                }
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text(plan.displayName, style = MaterialTheme.typography.bodySmall)
-                                            if (selectedPlan) {
-                                                Text("✓", color = MaterialTheme.colorScheme.primary)
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(
+                                                        horizontal = 10.dp,
+                                                        vertical = 6.dp
+                                                    ),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    plan.displayName,
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                                if (selectedPlan) {
+                                                    Text(
+                                                        "✓",
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                }
 
                                 if (state.genLicensePlan != com.bambufoodtruck.pos.domain.LicensePlan.MASTER) {
                                     Text(
@@ -2515,17 +4226,31 @@ fun BusinessSettingsDialog(
                                             val selEd = state.genLicenseEdition == ed
                                             if (selEd) {
                                                 Button(
-                                                    onClick = { onGenLicenseEditionChanged(ed) },
+                                                    onClick = {
+                                                        onGenLicenseEditionChanged(
+                                                            ed
+                                                        )
+                                                    },
                                                     modifier = Modifier.weight(1f)
                                                 ) {
-                                                    Text(ed.badgeIcon, style = MaterialTheme.typography.labelSmall)
+                                                    Text(
+                                                        ed.badgeIcon,
+                                                        style = MaterialTheme.typography.labelSmall
+                                                    )
                                                 }
                                             } else {
                                                 androidx.compose.material3.OutlinedButton(
-                                                    onClick = { onGenLicenseEditionChanged(ed) },
+                                                    onClick = {
+                                                        onGenLicenseEditionChanged(
+                                                            ed
+                                                        )
+                                                    },
                                                     modifier = Modifier.weight(1f)
                                                 ) {
-                                                    Text(ed.badgeIcon, style = MaterialTheme.typography.labelSmall)
+                                                    Text(
+                                                        ed.badgeIcon,
+                                                        style = MaterialTheme.typography.labelSmall
+                                                    )
                                                 }
                                             }
                                         }
@@ -2540,7 +4265,10 @@ fun BusinessSettingsDialog(
                                             TextButton(onClick = {
                                                 onGenLicenseTaxIdChanged(state.editBusinessTaxId.ifBlank { state.businessTaxId })
                                             }) {
-                                                Text("Usar actual", style = MaterialTheme.typography.labelSmall)
+                                                Text(
+                                                    "Usar actual",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
                                             }
                                         },
                                         modifier = Modifier.fillMaxWidth()
@@ -2557,7 +4285,10 @@ fun BusinessSettingsDialog(
                                             TextButton(onClick = {
                                                 onGenLicenseDeviceIdChanged(state.deviceFingerprint)
                                             }) {
-                                                Text("Este equipo", style = MaterialTheme.typography.labelSmall)
+                                                Text(
+                                                    "Este equipo",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
                                             }
                                         },
                                         modifier = Modifier.fillMaxWidth()
@@ -2590,33 +4321,64 @@ fun BusinessSettingsDialog(
                                             )
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(
+                                                    6.dp
+                                                )
                                             ) {
                                                 androidx.compose.material3.OutlinedButton(
                                                     onClick = {
-                                                        val clipboard = settingsContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("LicenciaBambuPOS", state.generatedLicenseKey))
-                                                        Toast.makeText(settingsContext, "📋 Clave copiada", Toast.LENGTH_SHORT).show()
+                                                        val clipboard =
+                                                            settingsContext.getSystemService(
+                                                                android.content.Context.CLIPBOARD_SERVICE
+                                                            ) as android.content.ClipboardManager
+                                                        clipboard.setPrimaryClip(
+                                                            android.content.ClipData.newPlainText(
+                                                                "LicenciaBambuPOS",
+                                                                state.generatedLicenseKey
+                                                            )
+                                                        )
+                                                        Toast.makeText(
+                                                            settingsContext,
+                                                            "📋 Clave copiada",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
                                                     },
                                                     modifier = Modifier.weight(1f)
                                                 ) {
-                                                    Text("📋 Copiar", style = MaterialTheme.typography.labelSmall)
+                                                    Text(
+                                                        "📋 Copiar",
+                                                        style = MaterialTheme.typography.labelSmall
+                                                    )
                                                 }
 
                                                 androidx.compose.material3.OutlinedButton(
                                                     onClick = {
-                                                        val msg = "Hola, aquí tienes tu licencia de *Bambú P.O.S.* (${state.genLicensePlan.displayName}):\n\n*${state.generatedLicenseKey}*\n\nIngrésala en ⚙️ Ajustes -> Licencia y Suscripción."
-                                                        val encoded = URLEncoder.encode(msg, "UTF-8")
-                                                        val waIntent = Intent(Intent.ACTION_VIEW, "whatsapp://send?text=$encoded".toUri())
+                                                        val msg =
+                                                            "Hola, aquí tienes tu licencia de *Bambú P.O.S.* (${state.genLicensePlan.displayName}):\n\n*${state.generatedLicenseKey}*\n\nIngrésala en ⚙️ Ajustes -> Licencia y Suscripción."
+                                                        val encoded =
+                                                            URLEncoder.encode(msg, "UTF-8")
+                                                        val waIntent = Intent(
+                                                            Intent.ACTION_VIEW,
+                                                            "whatsapp://send?text=$encoded".toUri()
+                                                        )
                                                         try {
-                                                            settingsContext.startActivity(waIntent)
+                                                            settingsContext.startActivity(
+                                                                waIntent
+                                                            )
                                                         } catch (_: ActivityNotFoundException) {
-                                                            Toast.makeText(settingsContext, "WhatsApp no instalado", Toast.LENGTH_SHORT).show()
+                                                            Toast.makeText(
+                                                                settingsContext,
+                                                                "WhatsApp no instalado",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
                                                         }
                                                     },
                                                     modifier = Modifier.weight(1f)
                                                 ) {
-                                                    Text("📲 WhatsApp", style = MaterialTheme.typography.labelSmall)
+                                                    Text(
+                                                        "📲 WhatsApp",
+                                                        style = MaterialTheme.typography.labelSmall
+                                                    )
                                                 }
                                             }
 
@@ -2627,7 +4389,10 @@ fun BusinessSettingsDialog(
                                                 },
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                Text("✅ Aplicar en este equipo", style = MaterialTheme.typography.labelSmall)
+                                                Text(
+                                                    "✅ Aplicar en este equipo",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
                                             }
                                         }
                                     }
@@ -2640,7 +4405,7 @@ fun BusinessSettingsDialog(
         },
         confirmButton = {
             Button(onClick = onSave) {
-                Text("Guardar Cambios")
+                Text("Guardar y Cerrar")
             }
         },
         dismissButton = {
@@ -2660,16 +4425,18 @@ fun BusinessSettingsDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        val app = settingsContext.applicationContext as com.bambufoodtruck.pos.core.BambuApplication
+                        val app =
+                            settingsContext.applicationContext as com.bambufoodtruck.pos.core.BambuApplication
                         kotlin.concurrent.thread {
                             com.bambufoodtruck.pos.core.SeedDataHelper.resetForProduction(
                                 settingsContext,
                                 app.database
                             )
                             android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                onProductionResetCompleted()
                                 Toast.makeText(
                                     settingsContext,
-                                    "✅ BD limpia para producción (Clave reiniciada a 1234)",
+                                    "✅ BD limpia para producción (Clave reiniciada a ${com.bambufoodtruck.pos.core.SeedDataHelper.DEFAULT_ADMIN_PASSWORD})",
                                     Toast.LENGTH_LONG
                                 ).show()
                             }
@@ -2707,7 +4474,13 @@ fun OrderHistoryDialog(
             state.allOrders.filter { order ->
                 order.id.contains(cleanQuery, ignoreCase = true) ||
                         order.customerName.contains(cleanQuery, ignoreCase = true) ||
-                        order.items.any { it.productName.contains(cleanQuery, ignoreCase = true) }
+                        order.profileKey.contains(cleanQuery, ignoreCase = true) ||
+                        order.items.any {
+                            it.productName.contains(
+                                cleanQuery,
+                                ignoreCase = true
+                            )
+                        }
             }
         }
     }
@@ -2766,7 +4539,13 @@ fun OrderHistoryDialog(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(
-                                                text = "#${order.id.take(4)} - $${String.format(Locale.US, "%.2f", order.totalUSD)}",
+                                                text = "#${order.id.take(4)} - $${
+                                                    String.format(
+                                                        Locale.US,
+                                                        "%.2f",
+                                                        order.totalUSD
+                                                    )
+                                                }",
                                                 style = MaterialTheme.typography.titleSmall
                                             )
                                             if (order.isCancelled) {
@@ -2792,10 +4571,15 @@ fun OrderHistoryDialog(
                                     if (!order.isCancelled) {
                                         Button(
                                             onClick = { onRequestCancel(order) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.error
+                                            ),
                                             modifier = Modifier.height(32.dp)
                                         ) {
-                                            Text("Anular", style = MaterialTheme.typography.labelSmall)
+                                            Text(
+                                                "Anular",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
                                         }
                                     }
                                 }
@@ -2812,6 +4596,7 @@ fun OrderHistoryDialog(
         }
     )
 }
+
 @Composable
 fun InventoryManagementDialog(
     state: PosUiState,
@@ -2877,7 +4662,13 @@ fun InventoryManagementDialog(
                                 style = MaterialTheme.typography.labelSmall
                             )
                             Text(
-                                text = "$${String.format(Locale.US, "%.2f", state.totalInventoryCostUSD)}",
+                                text = "$${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        state.totalInventoryCostUSD
+                                    )
+                                }",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
@@ -2896,7 +4687,13 @@ fun InventoryManagementDialog(
                                 style = MaterialTheme.typography.labelSmall
                             )
                             Text(
-                                text = "$${String.format(Locale.US, "%.2f", state.totalInventoryRetailUSD)}",
+                                text = "$${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        state.totalInventoryRetailUSD
+                                    )
+                                }",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -2916,13 +4713,19 @@ fun InventoryManagementDialog(
                             onClick = onImportCsv,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("📥 Importar CSV", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                "📥 Importar CSV",
+                                style = MaterialTheme.typography.labelSmall
+                            )
                         }
                         androidx.compose.material3.OutlinedButton(
                             onClick = onExportCsvBackup,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("💾 Respaldo CSV", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                "💾 Respaldo CSV",
+                                style = MaterialTheme.typography.labelSmall
+                            )
                         }
                     }
                     Row(
@@ -2939,7 +4742,10 @@ fun InventoryManagementDialog(
                             onClick = onDownloadReport,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("📊 Reporte PDF", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                "📊 Reporte PDF",
+                                style = MaterialTheme.typography.labelSmall
+                            )
                         }
                     }
                 }
@@ -2991,7 +4797,9 @@ fun InventoryManagementDialog(
                                     product.minStockAlert > 0.0 &&
                                     product.stockQuantity <= product.minStockAlert
                             val formattedStock = if (product.stockQuantity % 1.0 != 0.0) {
-                                String.format(Locale.US, "%.2f", product.stockQuantity).trimEnd('0').trimEnd('.')
+                                String.format(Locale.US, "%.2f", product.stockQuantity)
+                                    .trimEnd('0')
+                                    .trimEnd('.')
                             } else {
                                 "${product.stockQuantity.toInt()}"
                             }
@@ -3010,7 +4818,10 @@ fun InventoryManagementDialog(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(text = product.name, style = MaterialTheme.typography.bodyLarge)
+                                            Text(
+                                                text = product.name,
+                                                style = MaterialTheme.typography.bodyLarge
+                                            )
                                             if (!product.barcode.isNullOrBlank()) {
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
@@ -3022,15 +4833,61 @@ fun InventoryManagementDialog(
                                         }
                                         Text(
                                             text = buildString {
-                                                append("${product.category} • Venta: $${String.format(Locale.US, "%.2f", product.priceUSD)}")
+                                                append(
+                                                    "${product.category} • Venta: $${
+                                                        String.format(
+                                                            Locale.US,
+                                                            "%.2f",
+                                                            product.priceUSD
+                                                        )
+                                                    }"
+                                                )
                                                 if (product.unitCostUSD > 0.0) {
-                                                    append(" | Costo: $${String.format(Locale.US, "%.2f", product.unitCostUSD)}")
+                                                    append(
+                                                        " | Costo: $${
+                                                            String.format(
+                                                                Locale.US,
+                                                                "%.2f",
+                                                                product.unitCostUSD
+                                                            )
+                                                        }"
+                                                    )
                                                 }
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.secondary
                                         )
-                                        if (product.trackStock) {
+                                        if (product.isService) {
+                                            val commSummary = buildList {
+                                                if (product.commissionPercent > 0.0) {
+                                                    add(
+                                                        "${
+                                                            String.format(
+                                                                Locale.US,
+                                                                "%.1f",
+                                                                product.commissionPercent
+                                                            ).trimEnd('0').trimEnd('.')
+                                                        }%"
+                                                    )
+                                                }
+                                                if (product.commissionFixedUSD > 0.0) {
+                                                    add(
+                                                        "$${
+                                                            String.format(
+                                                                Locale.US,
+                                                                "%.2f",
+                                                                product.commissionFixedUSD
+                                                            )
+                                                        }"
+                                                    )
+                                                }
+                                            }.joinToString(" + ").ifBlank { "Sin comisión" }
+                                            Text(
+                                                text = "✂️ Servicio • Comisión: $commSummary",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.tertiary
+                                            )
+                                        } else if (product.trackStock) {
                                             Text(
                                                 text = "Existencia: $formattedStock ${product.unitOfMeasure}" +
                                                         if (isLowStock) " ⚠️ Stock bajo" else "",
@@ -3095,6 +4952,9 @@ fun ProductFormDialog(
     onPaymentStatusChanged: (String) -> Unit,
     onSupplierChanged: (String) -> Unit,
     onCreditDaysChanged: (String) -> Unit,
+    onIsServiceChanged: (Boolean) -> Unit = {},
+    onCommissionPercentChanged: (String) -> Unit = {},
+    onCommissionFixedChanged: (String) -> Unit = {},
     onAddVariant: () -> Unit,
     onRemoveVariant: (String) -> Unit,
     onVariantNameChanged: (String, String) -> Unit,
@@ -3117,38 +4977,44 @@ fun ProductFormDialog(
     var scanningTarget by remember { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri?.let {
-            val savedUri = com.bambufoodtruck.pos.core.ImageStorageHelper.copyUriToInternalStorage(
-                context = formContext,
-                sourceUri = it,
-                prefix = "prod"
-            )
-            if (savedUri != null) {
-                onImageChanged(savedUri)
+    val launcher =
+        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            uri?.let {
+                val savedUri =
+                    com.bambufoodtruck.pos.core.ImageStorageHelper.copyUriToInternalStorage(
+                        context = formContext,
+                        sourceUri = it,
+                        prefix = "prod"
+                    )
+                if (savedUri != null) {
+                    onImageChanged(savedUri)
+                }
             }
         }
-    }
 
-    val takePictureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        val capturedUri = pendingCameraUri
-        if (success && capturedUri != null) {
-            val savedUri = com.bambufoodtruck.pos.core.ImageStorageHelper.copyUriToInternalStorage(
-                context = formContext,
-                sourceUri = capturedUri,
-                prefix = "prod"
-            )
-            if (savedUri != null) {
-                onImageChanged(savedUri)
-                Toast.makeText(formContext, "✅ Foto guardada", Toast.LENGTH_SHORT).show()
+    val takePictureLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+            val capturedUri = pendingCameraUri
+            if (success && capturedUri != null) {
+                val savedUri =
+                    com.bambufoodtruck.pos.core.ImageStorageHelper.copyUriToInternalStorage(
+                        context = formContext,
+                        sourceUri = capturedUri,
+                        prefix = "prod"
+                    )
+                if (savedUri != null) {
+                    onImageChanged(savedUri)
+                    Toast.makeText(formContext, "✅ Foto guardada", Toast.LENGTH_SHORT)
+                        .show()
+                }
             }
+            pendingCameraUri = null
         }
-        pendingCameraUri = null
-    }
 
     val launchCameraCapture = {
         try {
-            val tempFile = File(formContext.cacheDir, "cam_prod_${System.currentTimeMillis()}.jpg")
+            val tempFile =
+                File(formContext.cacheDir, "cam_prod_${System.currentTimeMillis()}.jpg")
             val photoUri = FileProvider.getUriForFile(
                 formContext,
                 "${formContext.packageName}.fileprovider",
@@ -3157,7 +5023,12 @@ fun ProductFormDialog(
             pendingCameraUri = photoUri
             takePictureLauncher.launch(photoUri)
         } catch (e: Exception) {
-            Toast.makeText(formContext, "⚠️ Error al abrir cámara: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                formContext,
+                "⚠️ Error al abrir cámara: ${e.message}",
+                Toast.LENGTH_LONG
+            )
+                .show()
         }
     }
 
@@ -3167,7 +5038,11 @@ fun ProductFormDialog(
         if (granted) {
             launchCameraCapture()
         } else {
-            Toast.makeText(formContext, "⚠️ Permiso de cámara requerido para tomar fotos", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                formContext,
+                "⚠️ Permiso de cámara requerido para tomar fotos",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -3199,7 +5074,10 @@ fun ProductFormDialog(
                             onClick = { launcher.launch("image/*") },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("🖼️ Subir de Galería", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "🖼️ Subir de Galería",
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
                         androidx.compose.material3.OutlinedButton(
                             onClick = {
@@ -3215,7 +5093,10 @@ fun ProductFormDialog(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("📸 Tomar Foto", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "📸 Tomar Foto",
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
                     }
                 }
@@ -3241,7 +5122,23 @@ fun ProductFormDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        if (!hasVariants) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onIsServiceChanged(!state.productFormIsService) }
+                        ) {
+                            Checkbox(
+                                checked = state.productFormIsService,
+                                onCheckedChange = onIsServiceChanged
+                            )
+                            Text(
+                                text = "✂️ Es un Servicio / Mano de Obra (sin stock físico)",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        if (!hasVariants && !state.productFormIsService) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -3257,7 +5154,8 @@ fun ProductFormDialog(
                                 )
                                 TextButton(
                                     onClick = {
-                                        val nextIdx = (unitsList.indexOf(state.productFormUnitOfMeasure) + 1) % unitsList.size
+                                        val nextIdx =
+                                            (unitsList.indexOf(state.productFormUnitOfMeasure) + 1) % unitsList.size
                                         onUnitChanged(unitsList[nextIdx])
                                     }
                                 ) {
@@ -3328,20 +5226,92 @@ fun ProductFormDialog(
                                 singleLine = true,
                                 trailingIcon = {
                                     IconButton(onClick = { scanningTarget = "MAIN" }) {
-                                        Text("📷", style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            "📷",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
                                     }
                                 },
                                 modifier = Modifier.weight(1f)
                             )
                         }
 
-                        if (!hasVariants) {
+                        if (state.productFormIsService) {
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(
+                                        alpha = 0.4f
+                                    )
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "💰 Comisión del Especialista / Trabajador",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = state.productFormCommissionPercent,
+                                            onValueChange = onCommissionPercentChanged,
+                                            label = { Text("Comisión (%)") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = state.productFormCommissionFixedUSD,
+                                            onValueChange = onCommissionFixedChanged,
+                                            label = { Text("Fija ($ USD)") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    val previewPrice =
+                                        state.productFormPriceUSD.replace(',', '.')
+                                            .toDoubleOrNull()
+                                            ?: 0.0
+                                    val previewPct =
+                                        state.productFormCommissionPercent.replace(',', '.')
+                                            .toDoubleOrNull() ?: 0.0
+                                    val previewFix =
+                                        state.productFormCommissionFixedUSD.replace(
+                                            ',',
+                                            '.'
+                                        )
+                                            .toDoubleOrNull() ?: 0.0
+                                    val previewComm =
+                                        (previewPrice * (previewPct / 100.0)) + previewFix
+                                    Text(
+                                        text = "Comisión estimada por servicio: $${
+                                            String.format(
+                                                Locale.US,
+                                                "%.2f",
+                                                previewComm
+                                            )
+                                        }",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        } else if (!hasVariants) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(
                                     checked = state.productFormTrackStock,
                                     onCheckedChange = onTrackStockChanged
                                 )
-                                Text("Descontar inventario al vender", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "Descontar inventario al vender",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                             }
                         }
                     }
@@ -3349,119 +5319,182 @@ fun ProductFormDialog(
 
                 // SECCIÓN 2: AGREGAR VARIACIONES (Desplegable)
                 if (state.isModuleEnabled(com.bambufoodtruck.pos.domain.PosModule.PRODUCT_VARIANTS) || hasVariants) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { isVariationsExpanded = !isVariationsExpanded },
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("✅ Agregar Variaciones (Opcional)", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = "Tamaños, colores, modelos o sabores",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(
+                                alpha = 0.35f
+                            )
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        isVariationsExpanded = !isVariationsExpanded
+                                    },
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "✅ Agregar Variaciones (Opcional)",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = "Tamaños, colores, modelos o sabores",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(if (isVariationsExpanded) "▲" else "▼")
                             }
-                            Text(if (isVariationsExpanded) "▲" else "▼")
-                        }
 
-                        if (isVariationsExpanded) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            TextButton(onClick = onAddVariant) {
-                                Text("+ Añadir fila de variación")
-                            }
+                            if (isVariationsExpanded) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                TextButton(onClick = onAddVariant) {
+                                    Text("+ Añadir fila de variación")
+                                }
 
-                            state.productFormVariants.forEach { variant ->
-                                Card(
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surface
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                state.productFormVariants.forEach { variant ->
+                                    Card(
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.surface
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp)
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            OutlinedTextField(
-                                                value = variant.name,
-                                                onValueChange = { onVariantNameChanged(variant.id, it) },
-                                                label = { Text("Nombre variación *") },
-                                                singleLine = true,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            IconButton(onClick = { onRemoveVariant(variant.id) }) {
-                                                Text("🗑️")
+                                        Column(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                OutlinedTextField(
+                                                    value = variant.name,
+                                                    onValueChange = {
+                                                        onVariantNameChanged(
+                                                            variant.id,
+                                                            it
+                                                        )
+                                                    },
+                                                    label = { Text("Nombre variación *") },
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                IconButton(onClick = {
+                                                    onRemoveVariant(
+                                                        variant.id
+                                                    )
+                                                }) {
+                                                    Text("🗑️")
+                                                }
                                             }
-                                        }
 
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedTextField(
-                                                value = variant.stockQuantity,
-                                                onValueChange = { onVariantStockChanged(variant.id, it) },
-                                                label = { Text("Cantidad") },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                                singleLine = true,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            OutlinedTextField(
-                                                value = variant.sku,
-                                                onValueChange = { onVariantSkuChanged(variant.id, it) },
-                                                label = { Text("SKU (Opcional)") },
-                                                singleLine = true,
-                                                trailingIcon = {
-                                                    IconButton(onClick = { scanningTarget = variant.id }) {
-                                                        Text("📷", style = MaterialTheme.typography.titleMedium)
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(
+                                                    8.dp
+                                                )
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = variant.stockQuantity,
+                                                    onValueChange = {
+                                                        onVariantStockChanged(
+                                                            variant.id,
+                                                            it
+                                                        )
+                                                    },
+                                                    label = { Text("Cantidad") },
+                                                    keyboardOptions = KeyboardOptions(
+                                                        keyboardType = KeyboardType.Decimal
+                                                    ),
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = variant.sku,
+                                                    onValueChange = {
+                                                        onVariantSkuChanged(
+                                                            variant.id,
+                                                            it
+                                                        )
+                                                    },
+                                                    label = { Text("SKU (Opcional)") },
+                                                    singleLine = true,
+                                                    trailingIcon = {
+                                                        IconButton(onClick = {
+                                                            scanningTarget = variant.id
+                                                        }) {
+                                                            Text(
+                                                                "📷",
+                                                                style = MaterialTheme.typography.titleMedium
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(
+                                                    8.dp
+                                                )
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = variant.unitCostUSD,
+                                                    onValueChange = {
+                                                        onVariantUnitCostChanged(
+                                                            variant.id,
+                                                            it
+                                                        )
+                                                    },
+                                                    label = { Text("Costo unit. ($)") },
+                                                    keyboardOptions = KeyboardOptions(
+                                                        keyboardType = KeyboardType.Decimal
+                                                    ),
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = variant.priceUSD,
+                                                    onValueChange = {
+                                                        onVariantPriceChanged(
+                                                            variant.id,
+                                                            it
+                                                        )
+                                                    },
+                                                    label = { Text("Precio venta ($)") },
+                                                    placeholder = { Text("Igual al base") },
+                                                    keyboardOptions = KeyboardOptions(
+                                                        keyboardType = KeyboardType.Decimal
+                                                    ),
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Checkbox(
+                                                    checked = variant.trackStock,
+                                                    onCheckedChange = {
+                                                        onVariantTrackStockChanged(
+                                                            variant.id,
+                                                            it
+                                                        )
                                                     }
-                                                },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedTextField(
-                                                value = variant.unitCostUSD,
-                                                onValueChange = { onVariantUnitCostChanged(variant.id, it) },
-                                                label = { Text("Costo unit. ($)") },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                                singleLine = true,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            OutlinedTextField(
-                                                value = variant.priceUSD,
-                                                onValueChange = { onVariantPriceChanged(variant.id, it) },
-                                                label = { Text("Precio venta ($)") },
-                                                placeholder = { Text("Igual al base") },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                                singleLine = true,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Checkbox(
-                                                checked = variant.trackStock,
-                                                onCheckedChange = { onVariantTrackStockChanged(variant.id, it) }
-                                            )
-                                            Text("Controlar stock propio", style = MaterialTheme.typography.bodySmall)
+                                                )
+                                                Text(
+                                                    "Controlar stock propio",
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
                 }
 
                 // SECCIÓN 3: CAMPOS AVANZADOS (Desplegable)
@@ -3480,7 +5513,10 @@ fun ProductFormDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("⚙️ Campos Avanzados (Opcional)", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "⚙️ Campos Avanzados (Opcional)",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
                                 Text(
                                     text = "Ubicación, stock mínimo y vencimiento",
                                     style = MaterialTheme.typography.labelSmall,
@@ -3498,7 +5534,10 @@ fun ProductFormDialog(
                                     checked = state.productFormHasExpiration,
                                     onCheckedChange = onHasExpirationChanged
                                 )
-                                Text("Este producto tiene fecha de expiración", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "Este producto tiene fecha de expiración",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                             }
 
                             OutlinedTextField(
@@ -3559,7 +5598,10 @@ fun ProductFormDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("💳 Información de Pago (Opcional)", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "💳 Información de Pago (Opcional)",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
                                 Text(
                                     text = "Pago de contado o cuenta por pagar a proveedor",
                                     style = MaterialTheme.typography.labelSmall,
@@ -3584,7 +5626,10 @@ fun ProductFormDialog(
                                     ),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Pago de Contado", style = MaterialTheme.typography.labelSmall)
+                                    Text(
+                                        "Pago de Contado",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
                                 }
                                 Button(
                                     onClick = { onPaymentStatusChanged("POR_PAGAR") },
@@ -3597,7 +5642,10 @@ fun ProductFormDialog(
                                     ),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Cuenta por Pagar", style = MaterialTheme.typography.labelSmall)
+                                    Text(
+                                        "Cuenta por Pagar",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
                                 }
                             }
 
@@ -3629,7 +5677,8 @@ fun ProductFormDialog(
         },
         confirmButton = {
             val isValidSimple = !hasVariants && state.productFormPriceUSD.isNotBlank()
-            val isValidWithVariants = hasVariants && state.productFormVariants.any { it.name.isNotBlank() }
+            val isValidWithVariants =
+                hasVariants && state.productFormVariants.any { it.name.isNotBlank() }
             Button(
                 onClick = onSave,
                 enabled = state.productFormName.isNotBlank() && (isValidSimple || isValidWithVariants)
@@ -3730,7 +5779,13 @@ fun VariantSelectionDialog(
                             }
 
                             Text(
-                                text = "$${String.format(Locale.US, "%.2f", variant.priceUSD)}",
+                                text = "$${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        variant.priceUSD
+                                    )
+                                }",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = if (isUnavailable) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary
                             )
@@ -3751,6 +5806,7 @@ fun VariantSelectionDialog(
 @Composable
 fun OrderDetailDialog(
     order: com.bambufoodtruck.pos.domain.Order,
+    includeVetClinic: Boolean = false,
     onDismiss: () -> Unit,
     onReprintTicket: (com.bambufoodtruck.pos.domain.Order) -> Unit
 ) {
@@ -3764,7 +5820,19 @@ fun OrderDetailDialog(
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    text = "Total Cobrado: $${String.format(Locale.US, "%.2f", order.totalUSD)} (Tasa: Bs. ${String.format(Locale.US, "%.2f", order.exchangeRateVES)})",
+                    text = "Total Cobrado: $${
+                        String.format(
+                            Locale.US,
+                            "%.2f",
+                            order.totalUSD
+                        )
+                    } (Tasa: Bs. ${
+                        String.format(
+                            Locale.US,
+                            "%.2f",
+                            order.exchangeRateVES
+                        )
+                    })",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -3785,19 +5853,58 @@ fun OrderDetailDialog(
                     )
                 }
 
+                val detailProfile =
+                    com.bambufoodtruck.pos.domain.TechnicalProfileSnapshot.fromJson(
+                        order.profileType,
+                        order.profileSnapshotJson
+                    )
+                if (detailProfile.isPresent) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val pLines = detailProfile.toTicketLines(
+                        includeVetClinic = includeVetClinic
+                    ) + detailProfile.toTicketReminderLines(includeVetClinic = includeVetClinic)
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(
+                                alpha = 0.55f
+                            )
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            pLines.forEach { line ->
+                                Text(
+                                    text = line,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (order.hasDelivery) {
                     Spacer(modifier = Modifier.height(4.dp))
-                    val roleTitle = if (order.deliveryType == com.bambufoodtruck.pos.domain.DeliveryType.IN_HOUSE_RIDER.code) {
-                        "Repartidor Fijo"
-                    } else {
-                        "App Externa"
-                    }
-                    val settlementMode = com.bambufoodtruck.pos.domain.DeliverySettlementMode.fromCode(order.deliverySettlementMode)
+                    val roleTitle =
+                        if (order.deliveryType == com.bambufoodtruck.pos.domain.DeliveryType.IN_HOUSE_RIDER.code) {
+                            "Repartidor Fijo"
+                        } else {
+                            "App Externa"
+                        }
+                    val settlementMode =
+                        com.bambufoodtruck.pos.domain.DeliverySettlementMode.fromCode(order.deliverySettlementMode)
                     val feeStr = when {
                         settlementMode == com.bambufoodtruck.pos.domain.DeliverySettlementMode.CUSTOMER_PAYS_DIRECT ->
                             "Paga Cliente ($0.00)"
+
                         order.deliveryFeeUSD > 0.0 ->
-                            "$${String.format(Locale.US, "%.2f", order.deliveryFeeUSD)} (${settlementMode.label})"
+                            "$${
+                                String.format(
+                                    Locale.US,
+                                    "%.2f",
+                                    order.deliveryFeeUSD
+                                )
+                            } (${settlementMode.label})"
+
                         else -> "GRATIS ($0.00)"
                     }
                     Text(
@@ -3815,24 +5922,54 @@ fun OrderDetailDialog(
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                val itemsCountLabel = if (order.items.size == 1) "1 ítem" else "${order.items.size} ítems"
-                Text("Productos Vendidos ($itemsCountLabel):", style = MaterialTheme.typography.labelLarge)
+                val itemsCountLabel =
+                    if (order.items.size == 1) "1 ítem" else "${order.items.size} ítems"
+                Text(
+                    "Productos Vendidos ($itemsCountLabel):",
+                    style = MaterialTheme.typography.labelLarge
+                )
                 Spacer(modifier = Modifier.height(4.dp))
 
                 order.items.forEach { item ->
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(vertical = 2.dp)
                     ) {
-                        val detailQty = if (item.quantity % 1.0 != 0.0) {
-                            "${String.format(Locale.US, "%.3f", item.quantity)} Kg"
-                        } else {
-                            "x${item.quantity.toInt()}"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            val detailQty = if (item.quantity % 1.0 != 0.0) {
+                                "${String.format(Locale.US, "%.3f", item.quantity)} Kg"
+                            } else {
+                                "x${item.quantity.toInt()}"
+                            }
+                            Text("• ${item.productName} $detailQty")
+                            Text(
+                                "$${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        item.priceUSD * item.quantity
+                                    )
+                                }"
+                            )
                         }
-                        Text("• ${item.productName} $detailQty")
-                        Text("$${String.format(Locale.US, "%.2f", item.priceUSD * item.quantity)}")
+                        if (item.isService) {
+                            val staffLabel = item.staffName.ifBlank { "Sin asignar" }
+                            Text(
+                                text = "   👷 $staffLabel • Comisión: $${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        item.commissionUSD
+                                    )
+                                }",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
                     }
                 }
 
@@ -3840,10 +5977,42 @@ fun OrderDetailDialog(
                 Text("Métodos de Pago:", style = MaterialTheme.typography.labelLarge)
                 Spacer(modifier = Modifier.height(4.dp))
 
-                if (order.paidUsdCash > 0) Text("• Efectivo USD: $${String.format(Locale.US, "%.2f", order.paidUsdCash)}")
-                if (order.paidVesCash > 0) Text("• Efectivo Bs.: Bs. ${String.format(Locale.US, "%.2f", order.paidVesCash)}")
-                if (order.paidVesCard > 0) Text("• Punto de Venta: Bs. ${String.format(Locale.US, "%.2f", order.paidVesCard)}")
-                if (order.paidVesPagoMovil > 0) Text("• Pago Móvil: Bs. ${String.format(Locale.US, "%.2f", order.paidVesPagoMovil)}")
+                if (order.paidUsdCash > 0) Text(
+                    "• Efectivo USD: $${
+                        String.format(
+                            Locale.US,
+                            "%.2f",
+                            order.paidUsdCash
+                        )
+                    }"
+                )
+                if (order.paidVesCash > 0) Text(
+                    "• Efectivo Bs.: Bs. ${
+                        String.format(
+                            Locale.US,
+                            "%.2f",
+                            order.paidVesCash
+                        )
+                    }"
+                )
+                if (order.paidVesCard > 0) Text(
+                    "• Punto de Venta: Bs. ${
+                        String.format(
+                            Locale.US,
+                            "%.2f",
+                            order.paidVesCard
+                        )
+                    }"
+                )
+                if (order.paidVesPagoMovil > 0) Text(
+                    "• Pago Móvil: Bs. ${
+                        String.format(
+                            Locale.US,
+                            "%.2f",
+                            order.paidVesPagoMovil
+                        )
+                    }"
+                )
             }
         },
         confirmButton = {
@@ -3910,7 +6079,12 @@ fun ThermalTicketSimulatorDialog(
                         putExtra(Intent.EXTRA_SUBJECT, "Ticket Bambu POS")
                         putExtra(Intent.EXTRA_TEXT, ticketText)
                     }
-                    simContext.startActivity(Intent.createChooser(shareIntent, "Compartir Ticket"))
+                    simContext.startActivity(
+                        Intent.createChooser(
+                            shareIntent,
+                            "Compartir Ticket"
+                        )
+                    )
                 }
             ) {
                 Text("📤 Compartir")
@@ -3919,7 +6093,558 @@ fun ThermalTicketSimulatorDialog(
     )
 }
 
+@Composable
+fun HoldOrderDialog(
+    state: PosUiState,
+    onDismiss: () -> Unit,
+    onLabelChanged: (String) -> Unit,
+    onCustomerNameChanged: (String) -> Unit,
+    onCustomerPhoneChanged: (String) -> Unit,
+    onStatusChanged: (com.bambufoodtruck.pos.domain.HeldOrderStatus) -> Unit,
+    onNotesChanged: (String) -> Unit,
+    onOpenTechnicalProfile: () -> Unit = {},
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("⏸️ Guardar Cuenta en Espera") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(
+                            alpha = 0.5f
+                        )
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = "Ítems en cuenta: ${state.cart.size} • Total: $${
+                                String.format(
+                                    Locale.US,
+                                    "%.2f",
+                                    state.productsSubtotalUSD
+                                )
+                            }",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = "La cuenta quedará guardada sin descontar inventario hasta el momento de cobrar.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = state.holdFormLabel,
+                    onValueChange = onLabelChanged,
+                    label = { Text("Referencia / Mesa / Turno *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = state.holdFormCustomerName,
+                    onValueChange = onCustomerNameChanged,
+                    label = { Text("Nombre del Cliente (Opcional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = state.holdFormCustomerPhone,
+                    onValueChange = onCustomerPhoneChanged,
+                    label = { Text("Teléfono WhatsApp (Opcional)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (state.hasAnyProfileModuleEnabled) {
+                    val profile = state.activeTechnicalProfile
+                    val pIcon = when {
+                        profile.type == com.bambufoodtruck.pos.domain.TechnicalProfileType.VEHICLE -> "🚗"
+                        profile.type == com.bambufoodtruck.pos.domain.TechnicalProfileType.PET -> "🐾"
+                        state.canUseVehicleProfile && !state.canUsePetProfile -> "🚗"
+                        else -> "🐾"
+                    }
+                    Card(
+                        onClick = onOpenTechnicalProfile,
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (profile.isPresent) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (profile.isPresent) {
+                                    "$pIcon ${profile.shortSummaryLine}"
+                                } else {
+                                    "$pIcon Agregar / Editar Ficha Técnica"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (profile.isPresent) "✏️" else "+",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Estado de Atención:",
+                    style = MaterialTheme.typography.labelLarge
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    com.bambufoodtruck.pos.domain.HeldOrderStatus.entries.forEach { statusOpt ->
+                        val isSelected = state.holdFormStatus == statusOpt
+                        if (isSelected) {
+                            Button(onClick = { onStatusChanged(statusOpt) }) {
+                                Text(
+                                    statusOpt.label,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        } else {
+                            androidx.compose.material3.OutlinedButton(onClick = {
+                                onStatusChanged(
+                                    statusOpt
+                                )
+                            }) {
+                                Text(
+                                    statusOpt.label,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = state.holdFormNotes,
+                    onValueChange = onNotesChanged,
+                    label = { Text("Notas / Observaciones (Opcional)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm) {
+                Text("Guardar en Espera")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+@Composable
+fun HeldOrdersDialog(
+    state: PosUiState,
+    onDismiss: () -> Unit,
+    onStatusChanged: (String, com.bambufoodtruck.pos.domain.HeldOrderStatus) -> Unit,
+    onResumeOrder: (String) -> Unit,
+    onDeleteOrder: (String) -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var orderPendingReplaceConfirm by remember {
+        mutableStateOf<com.bambufoodtruck.pos.domain.HeldOrder?>(
+            null
+        )
+    }
+    var orderPendingDeleteConfirm by remember {
+        mutableStateOf<com.bambufoodtruck.pos.domain.HeldOrder?>(
+            null
+        )
+    }
+
+    val filteredHeldOrders = remember(state.heldOrders, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            state.heldOrders
+        } else {
+            state.heldOrders.filter { order ->
+                order.label.contains(q, ignoreCase = true) ||
+                        order.customerName.contains(q, ignoreCase = true) ||
+                        order.profileKey.contains(q, ignoreCase = true) ||
+                        order.notes.contains(q, ignoreCase = true) ||
+                        order.items.any { it.productName.contains(q, ignoreCase = true) }
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("📋 Cuentas en Espera (${state.heldOrdersCount})")
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(
+                            alpha = 0.5f
+                        )
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = "Total en Cuentas Abiertas: $${
+                                String.format(
+                                    Locale.US,
+                                    "%.2f",
+                                    state.heldOrdersTotalUSD
+                                )
+                            }",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Bs. ${
+                                String.format(
+                                    Locale.US,
+                                    "%.2f",
+                                    state.heldOrdersTotalUSD * state.exchangeRateVES
+                                )
+                            }",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+
+                if (state.heldOrders.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text("Buscar cuenta, cliente, placa/mascota o producto...") },
+                        singleLine = true,
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Text("✕")
+                                }
+                            }
+                        } else null,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (state.heldOrders.isEmpty()) {
+                    Text(
+                        text = "No hay cuentas en espera en este momento. Usa el botón \"⏸️ En Espera\" en la Orden Actual para pausar una cuenta.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else if (filteredHeldOrders.isEmpty()) {
+                    Text(
+                        text = "No se encontraron cuentas para \"$searchQuery\".",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                } else {
+                    filteredHeldOrders.forEach { order ->
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(
+                                    alpha = 0.5f
+                                )
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = order.label.ifBlank { "Cuenta sin etiqueta" },
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                append(formatOrderTimestamp(order.updatedAt))
+                                                if (order.customerName.isNotBlank()) {
+                                                    append(" • ${order.customerName}")
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Text(
+                                        text = "$${
+                                            String.format(
+                                                Locale.US,
+                                                "%.2f",
+                                                order.totalUSD
+                                            )
+                                        }",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                val heldProfile =
+                                    com.bambufoodtruck.pos.domain.TechnicalProfileSnapshot.fromJson(
+                                        order.profileType,
+                                        order.profileSnapshotJson
+                                    )
+                                if (heldProfile.isPresent) {
+                                    val badgeIcon =
+                                        if (heldProfile.type == com.bambufoodtruck.pos.domain.TechnicalProfileType.VEHICLE) "🚗" else "🐾"
+                                    Text(
+                                        text = "$badgeIcon ${heldProfile.shortSummaryLine}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                val itemsSummary = order.items.joinToString(", ") { item ->
+                                    val qtyStr = if (item.quantity % 1.0 != 0.0) {
+                                        "${
+                                            String.format(
+                                                Locale.US,
+                                                "%.2f",
+                                                item.quantity
+                                            )
+                                        }Kg"
+                                    } else {
+                                        "${item.quantity.toInt()}x"
+                                    }
+                                    val varSuffix =
+                                        if (!item.variantName.isNullOrBlank()) " (${item.variantName})" else ""
+                                    "$qtyStr ${item.productName}$varSuffix"
+                                }
+                                Text(
+                                    text = itemsSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+
+                                if (order.notes.isNotBlank()) {
+                                    Text(
+                                        text = "📝 ${order.notes}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    com.bambufoodtruck.pos.domain.HeldOrderStatus.entries.forEach { st ->
+                                        val isCurrent = order.statusEnum == st
+                                        if (isCurrent) {
+                                            Button(
+                                                onClick = { onStatusChanged(order.id, st) },
+                                                modifier = Modifier.height(30.dp)
+                                            ) {
+                                                Text(
+                                                    st.label,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        } else {
+                                            androidx.compose.material3.OutlinedButton(
+                                                onClick = { onStatusChanged(order.id, st) },
+                                                modifier = Modifier.height(30.dp)
+                                            ) {
+                                                Text(
+                                                    st.label,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            if (state.cart.isNotEmpty()) {
+                                                orderPendingReplaceConfirm = order
+                                            } else {
+                                                onResumeOrder(order.id)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            "▶️ Retomar / Cobrar",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+
+                                    androidx.compose.material3.OutlinedButton(
+                                        onClick = { orderPendingDeleteConfirm = order }
+                                    ) {
+                                        Text(
+                                            "🗑️",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
+
+    if (orderPendingReplaceConfirm != null) {
+        val target = orderPendingReplaceConfirm!!
+        AlertDialog(
+            onDismissRequest = { orderPendingReplaceConfirm = null },
+            title = { Text("⚠️ Carrito Actual con Artículos") },
+            text = {
+                Text("Tienes artículos sin guardar en la Orden Actual. ¿Deseas reemplazarlos por la cuenta \"${target.label}\"?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        orderPendingReplaceConfirm = null
+                        onResumeOrder(target.id)
+                    }
+                ) {
+                    Text("Sí, Retomar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { orderPendingReplaceConfirm = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (orderPendingDeleteConfirm != null) {
+        val target = orderPendingDeleteConfirm!!
+        AlertDialog(
+            onDismissRequest = { orderPendingDeleteConfirm = null },
+            title = { Text("🗑️ Eliminar Cuenta en Espera") },
+            text = {
+                Text(
+                    "¿Seguro que deseas descartar la cuenta \"${target.label}\" ($${
+                        String.format(
+                            Locale.US,
+                            "%.2f",
+                            target.totalUSD
+                        )
+                    })?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        orderPendingDeleteConfirm = null
+                        onDeleteOrder(target.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Eliminar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { orderPendingDeleteConfirm = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+}
+
 fun formatOrderTimestamp(timestamp: Long): String {
     val formatter = java.text.SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.getDefault())
     return formatter.format(java.util.Date(timestamp))
+}
+
+private fun formatSignedUsd(value: Double): String {
+    val clean = if (kotlin.math.abs(value) < 0.005) 0.0 else value
+    return if (clean < 0.0) {
+        "-$${String.format(Locale.US, "%.2f", kotlin.math.abs(clean))}"
+    } else {
+        "$${String.format(Locale.US, "%.2f", clean)}"
+    }
+}
+
+private fun formatSignedVes(value: Double): String {
+    val clean = if (kotlin.math.abs(value) < 0.005) 0.0 else value
+    return if (clean < 0.0) {
+        "-Bs. ${String.format(Locale.US, "%.2f", kotlin.math.abs(clean))}"
+    } else {
+        "Bs. ${String.format(Locale.US, "%.2f", clean)}"
+    }
+}
+
+private fun formatOutflowUsd(value: Double): String {
+    val absVal = kotlin.math.abs(value)
+    return if (absVal < 0.005) "$0.00" else "-$${String.format(Locale.US, "%.2f", absVal)}"
+}
+
+private fun formatOutflowVes(value: Double): String {
+    val absVal = kotlin.math.abs(value)
+    return if (absVal < 0.005) "Bs. 0.00" else "-Bs. ${
+        String.format(
+            Locale.US,
+            "%.2f",
+            absVal
+        )
+    }"
 }

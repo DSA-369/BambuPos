@@ -7,10 +7,6 @@ import com.bambufoodtruck.pos.data.repository.OrderRepositoryImpl
 import com.bambufoodtruck.pos.data.repository.ProductRepositoryImpl
 import com.bambufoodtruck.pos.domain.repository.OrderRepository
 import com.bambufoodtruck.pos.domain.repository.ProductRepository
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 class BambuApplication : Application() {
 
@@ -22,8 +18,6 @@ class BambuApplication : Application() {
 
     lateinit var orderRepository: OrderRepository
         private set
-
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
@@ -38,16 +32,18 @@ class BambuApplication : Application() {
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
-                AppDatabase.MIGRATION_10_11
+                AppDatabase.MIGRATION_10_11,
+                AppDatabase.MIGRATION_11_12,
+                AppDatabase.MIGRATION_12_13,
+                AppDatabase.MIGRATION_13_14,
+                AppDatabase.MIGRATION_14_15,
+                AppDatabase.MIGRATION_15_16,
+                AppDatabase.MIGRATION_16_17
             )
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 
         productRepository = ProductRepositoryImpl(database.productDao())
         orderRepository = OrderRepositoryImpl(database.orderDao())
-
-        applicationScope.launch {
-            SeedDataHelper.seedIfNeeded(applicationContext, database, productRepository)
-        }
     }
 }

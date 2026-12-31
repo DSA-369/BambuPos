@@ -30,6 +30,9 @@ data class ProductEntity(
     val supplierName: String = "",
     val paymentStatus: String = "CONTADO",
     val creditDays: Int = 0,
+    val isService: Boolean = false,
+    val commissionPercent: Double = 0.0,
+    val commissionFixedUSD: Double = 0.0,
     val isSynced: Boolean = false
 )
 
@@ -52,7 +55,10 @@ fun ProductEntity.toDomain(): Product = Product(
     expirationDate = expirationDate,
     supplierName = supplierName,
     paymentStatus = paymentStatus,
-    creditDays = creditDays
+    creditDays = creditDays,
+    isService = isService,
+    commissionPercent = commissionPercent,
+    commissionFixedUSD = commissionFixedUSD
 )
 
 fun Product.toEntity(): ProductEntity = ProductEntity(
@@ -75,6 +81,9 @@ fun Product.toEntity(): ProductEntity = ProductEntity(
     supplierName = supplierName,
     paymentStatus = paymentStatus,
     creditDays = creditDays,
+    isService = isService,
+    commissionPercent = commissionPercent,
+    commissionFixedUSD = commissionFixedUSD,
     isSynced = false
 )
 
